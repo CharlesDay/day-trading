@@ -1,0 +1,29 @@
+import test from 'node:test';
+import http from 'node:http';
+import assert from 'node:assert/strict';
+import { createServer } from '../src/api/server.js';
+import { fixture, signal } from './helpers.js';
+async function api(t) {
+  const f = fixture(); const server = createServer({ ...f, streams: { status: () => ({ market: 'stopped', orders: 'stopped' }) }, logger: { error() {} } });
+  await new Promise((resolve, reject) => { server.on('error', reject); server.listen(0, '127.0.0.1', resolve); });
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  return { ...f, url: `http://127.0.0.1:${server.address().port}` };
+}
+test('API health includes mode; readiness stays false until reconciled', async t => {
+  const f = await api(t); const health = await (await fetch(`${f.url}/health`)).json(); assert.equal(health.mode, 'paper');
+  assert.equal((await fetch(`${f.url}/ready`)).status, 503); await f.engine.initialize(); assert.equal((await fetch(`${f.url}/ready`)).status, 200);
+});
+test('API blocks browser origin, DNS rebinding and unconfirmed mutations', async t => {
+  const f = await api(t);
+  assert.equal((await fetch(`${f.url}/health`, { headers: { Origin: 'https://evil.example' } })).status, 403);
+  const hostileHostStatus = await new Promise((resolve, reject) => { const req = http.get(`${f.url}/health`, { headers: { Host: 'evil.example' } }, res => { res.resume(); resolve(res.statusCode); }); req.on('error', reject); });
+  assert.equal(hostileHostStatus, 403);
+  assert.equal((await fetch(`${f.url}/trading/start`, { method: 'POST', body: '{}' })).status, 403);
+});
+test('paper signal endpoint runs full pipeline and pagination rejects injection', async t => {
+  const f = await api(t);
+  const response = await fetch(`${f.url}/test/signals`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Local-Action': 'confirm' }, body: JSON.stringify(signal()) });
+  assert.equal(response.status, 200); assert.equal((await response.json()).result.status, 'accepted');
+  assert.equal((await fetch(`${f.url}/orders?limit=NaN`)).status, 400);
+  assert.equal((await fetch(`${f.url}/openapi.json`)).status, 200);
+});

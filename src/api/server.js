@@ -1,0 +1,118 @@
+import http from 'node:http';
+import { randomUUID } from 'node:crypto';
+import Decimal from 'decimal.js';
+import { chicagoTime } from '../time.js';
+import { descriptor } from '../strategy/controlled.js';
+function fail(message, status = 400) { const e = new Error(message); e.statusCode = status; throw e; }
+async function jsonBody(req) {
+  if (req.headers['content-type']?.split(';')[0] !== 'application/json') fail('Content-Type must be application/json', 415);
+  let body = ''; let bytes = 0;
+  for await (const chunk of req) {
+    bytes += chunk.length;
+    if (bytes > 16384) fail('Request body exceeds 16 KB', 413);
+    body += chunk;
+  }
+  try { return JSON.parse(body || '{}'); } catch { fail('Invalid JSON'); }
+}
+export function createServer({ engine, store, broker, config, streams, logger }) {
+  const server = http.createServer(async (req, res) => {
+    const requestId = randomUUID();
+    const reply = (status, data) => {
+      res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+      res.end(JSON.stringify({ mode: config.mode, requestId, ...data }));
+    };
+    try {
+      if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(req.headers.host ?? '')) fail('Local Host header required', 403);
+      if (req.headers.origin || (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'none')) fail('Browser-origin requests are disabled', 403);
+      const url = new URL(req.url, 'http://localhost');
+      const path = url.pathname;
+      if (req.method === 'GET') {
+        if (path === '/health') return reply(200, { status: 'alive' });
+        if (path === '/openapi.json') return reply(200, openapi());
+        const result = await engine.run(async () => {
+          if (path === '/ready') {
+            await store.query('SELECT 1');
+            const fresh = engine.lastReconciledAt && Date.now() - Date.parse(engine.lastReconciledAt) < Math.max(config.reconcileIntervalMs * 3, 60000);
+            return { httpStatus: engine.reconciled && fresh ? 200 : 503, ready: Boolean(engine.reconciled && fresh), streams: streams.status() };
+          }
+          if (path === '/status' || path === '/risk/status') return { state: await store.state(), risk: config.risk,
+            reportingTime: chicagoTime(), reconciled: engine.reconciled, lastReconciledAt: engine.lastReconciledAt, streams: streams.status(), symbols: config.symbols };
+          if (path === '/account') return { account: await broker.account() };
+          if (path === '/positions') return { positions: await broker.positions() };
+          if (path === '/clock') return { clock: await broker.clock() };
+          if (path === '/calendar') {
+            const start = url.searchParams.get('start'); const end = url.searchParams.get('end');
+            if (![start, end].every(v => /^\d{4}-\d{2}-\d{2}$/.test(v ?? ''))) fail('Calendar requires start and end YYYY-MM-DD');
+            return { calendar: await broker.calendar(start, end) };
+          }
+          if (path === '/strategies') return { strategies: [descriptor] };
+          if (path === '/performance') {
+            const a = await broker.account();
+            return { equity: a.equity, previousCloseEquity: a.lastEquity,
+              equityChangeSincePreviousClose: new Decimal(a.equity).minus(a.lastEquity).toString(),
+              note: 'Account-wide equity change; includes unrealized P&L and cash flows. Not strategy performance.' };
+          }
+          if (path === '/market/latest' || path === '/market/bars') {
+            const symbol = url.searchParams.get('symbol') ?? 'QQQ';
+            if (!config.symbols.includes(symbol)) fail('Symbol is not allowed');
+            if (path.endsWith('latest')) return { market: await broker.latest(symbol) };
+            const data = await broker.bars(symbol, { start: url.searchParams.get('start'), end: url.searchParams.get('end'),
+              pageToken: url.searchParams.get('pageToken') });
+            for (const bar of data.bars) await store.market('historical_bar', bar);
+            return data;
+          }
+          if (path === '/broker/orders') {
+            const status = url.searchParams.get('status') ?? 'all';
+            if (!['open', 'closed', 'all'].includes(status)) fail('Invalid order status');
+            return { orders: await broker.orders({ status, until: url.searchParams.get('until') }),
+              note: 'At most 500 rows; until supplies the next historical boundary.' };
+          }
+          const collections = { '/orders': 'orders', '/signals': 'signals', '/trades': 'fills', '/audit/decisions': 'decisions',
+            '/audit/risk': 'risk_evaluations', '/audit/order-events': 'order_events', '/audit/events': 'events', '/audit/snapshots': 'snapshots', '/audit/sessions': 'sessions' };
+          if (collections[path]) {
+            const limit = Number(url.searchParams.get('limit') ?? 100); const offset = Number(url.searchParams.get('offset') ?? 0);
+            if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500 || !Number.isSafeInteger(offset) || offset < 0) fail('Invalid pagination');
+            return { items: await store.list(collections[path], limit, offset), limit, offset };
+          }
+          fail('Route not found', 404);
+        });
+        return reply(result.httpStatus ?? 200, result);
+      }
+      if (req.method !== 'POST') fail('Method not allowed', 405);
+      if (req.headers['x-local-action'] !== 'confirm') fail('Sensitive operations require X-Local-Action: confirm', 403);
+      const body = await jsonBody(req);
+      if (!body || Array.isArray(body) || typeof body !== 'object') fail('JSON object required');
+      if (config.mode !== 'paper' && !['/trading/stop', '/trading/kill-switch'].includes(path)) fail('Live operations unavailable in Phase 1', 403);
+      let data;
+      if (path === '/trading/start' || path === '/trading/stop') data = await engine.control(path.split('/').at(-1));
+      else if (path === '/trading/kill-switch') {
+        if (typeof body.enabled !== 'boolean') fail('enabled must be a boolean');
+        data = await engine.control('kill-switch', body.enabled);
+      } else if (path === '/test/signals') data = await engine.controlled(body);
+      else if (path === '/positions/close') data = await engine.controlled({ ...body, action: 'CLOSE_POSITION' });
+      else if (path === '/orders/cancel') {
+        if (typeof body.orderId !== 'string' || !/^[0-9a-f-]{36}$/i.test(body.orderId)) fail('orderId must be a broker UUID');
+        data = await engine.cancel(body.orderId);
+      } else if (path === '/reconcile') data = await engine.initialize();
+      else fail('Route not found', 404);
+      reply(200, { result: data });
+    } catch (error) {
+      logger.error({ event: 'api_error', mode: config.mode, requestId, message: error.message });
+      reply(error.statusCode ?? (error.status || error.code ? 503 : 400), { error: error.message });
+    }
+  });
+  server.requestTimeout = 30000; server.headersTimeout = 10000;
+  return server;
+}
+export function openapi() {
+  const reads = ['/health', '/ready', '/status', '/account', '/positions', '/orders', '/trades', '/signals', '/strategies',
+    '/performance', '/risk/status', '/clock', '/calendar', '/market/latest', '/market/bars', '/broker/orders',
+    '/audit/decisions', '/audit/risk', '/audit/order-events', '/audit/events', '/audit/snapshots', '/audit/sessions'];
+  const writes = ['/trading/start', '/trading/stop', '/trading/kill-switch', '/test/signals', '/positions/close', '/orders/cancel', '/reconcile'];
+  return { openapi: '3.1.0', info: { title: 'Local paper trading management API', version: '0.1.0' },
+    servers: [{ url: 'http://127.0.0.1:3000' }],
+    paths: Object.fromEntries([...reads.map(p => [p, { get: { responses: { 200: { description: 'Operational response including active mode' }, 503: { description: 'Dependency unavailable' } } } }]),
+      ...writes.map(p => [p, { post: { parameters: [{ in: 'header', name: 'X-Local-Action', required: true, schema: { const: 'confirm' } }],
+        requestBody: { required: true, content: { 'application/json': { schema: { type: 'object' } } } },
+        responses: { 200: { description: 'Operation result; inspect risk and order status' }, 400: { description: 'Invalid request' }, 403: { description: 'Operation not permitted' } } } }])]) };
+}

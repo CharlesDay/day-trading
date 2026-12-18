@@ -1,0 +1,54 @@
+import pg from 'pg';
+import { loadConfig } from './config/index.js';
+import { migrate } from './db/migrate.js';
+import { Store } from './db/store.js';
+import { AlpacaBroker } from './broker/alpaca.js';
+import { Engine } from './engine/index.js';
+import { createStreams } from './market/streams.js';
+import { createServer } from './api/server.js';
+const config = loadConfig();
+const log = (level, data) => console.log(JSON.stringify({ timestamp: new Date().toISOString(), level, mode: config.mode, ...data }));
+const logger = { info: data => log('info', data), error: data => log('error', data) };
+const client = new pg.Client({ connectionString: config.databaseUrl, connectionTimeoutMillis: 5000, statement_timeout: 15000 });
+let store; let streams; let server; let timer; let stopping = false;
+async function shutdown(signal, exitCode = 0) {
+  if (stopping) return; stopping = true; clearInterval(timer);
+  logger.info({ event: 'shutdown', signal });
+  const deadline = setTimeout(() => process.exit(1), 25000); deadline.unref();
+  try {
+    if (server) await new Promise(resolve => server.close(resolve));
+    if (streams) await streams.stop();
+    if (store && engine) await engine.run(() => store.close());
+    else await client.end();
+  } catch { exitCode = 1; }
+  clearTimeout(deadline); process.exitCode = exitCode;
+}
+let engine;
+try {
+  await client.connect();
+  await migrate(client);
+  store = new Store(client, config.mode);
+  await store.acquire();
+  const broker = new AlpacaBroker(config);
+  engine = new Engine({ broker, store, config, logger });
+  client.on('error', () => { engine.reconciled = false; shutdown('database_connection_lost', 1); });
+  streams = createStreams({ config, engine, store, logger });
+  if (config.key) {
+    try { await engine.initialize(); } catch { logger.error({ event: 'startup_reconciliation_failed', ready: false }); }
+    streams.start();
+  } else logger.info({ event: 'credentials_missing', ready: false, message: 'Configure paper keys to connect; management API remains available' });
+  let reconciling = false;
+  timer = setInterval(() => {
+    if (!config.key || reconciling || stopping) return;
+    reconciling = true;
+    engine.initialize().catch(() => {}).finally(() => { reconciling = false; });
+  }, config.reconcileIntervalMs);
+  server = createServer({ engine, store, broker, config, streams, logger });
+  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(config.port, config.host, resolve); });
+  logger.info({ event: 'listening', host: config.host, port: config.port, tradingEnabled: false });
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
+} catch (error) {
+  logger.error({ event: 'startup_failed', message: error.message });
+  await shutdown('startup_failed', 1);
+}

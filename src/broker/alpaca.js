@@ -47,8 +47,8 @@ export class AlpacaBroker {
     return (await this.request('/v2/positions')).map(p => ({ symbol: p.symbol, qty: decimal(p.qty),
       marketValue: decimal(p.market_value), averageEntryPrice: decimal(p.avg_entry_price), unrealizedPnl: decimal(p.unrealized_pl) }));
   }
-  async orders({ status = 'open', until } = {}) {
-    const query = new URLSearchParams({ status, limit: '500', direction: 'desc', nested: 'false', ...(until ? { until } : {}) });
+  async orders({ status = 'open', until, after } = {}) {
+    const query = new URLSearchParams({ status, limit: '500', direction: 'desc', nested: 'false', ...(until ? { until } : {}), ...(after ? { after } : {}) });
     const orders = (await this.request(`/v2/orders?${query}`)).map(normalizeOrder);
     // Never approve orders against a potentially truncated reservation set.
     if (status === 'open' && orders.length === 500) throw new Error('Open order result limit reached; exposure cannot be established');

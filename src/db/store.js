@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import { terminalStatuses } from '../broker/contract.js';
 export class Store {
@@ -38,7 +39,7 @@ export class Store {
     if (!existing) {
       await this.query('INSERT INTO orders(client_id,mode,broker_id,status,request,broker_data) VALUES($1,$2,$3,$4,$5,$5)', [order.clientId, this.mode, order.id, order.status, order]);
     } else {
-      if (JSON.stringify(existing.broker_data) === JSON.stringify(order)) return;
+      if (isDeepStrictEqual(existing.broker_data, order)) return;
       // REST reconciliation is authoritative; stream events trigger REST refresh, never state regression.
       await this.query('UPDATE orders SET broker_id=$2,status=$3,broker_data=$4,updated_at=now() WHERE client_id=$1 AND mode=$5', [order.clientId, order.id, order.status, order, this.mode]);
       if (existing.signal_id) await this.signalStatus(existing.signal_id, order.status);
@@ -51,7 +52,7 @@ export class Store {
     await this.query('INSERT INTO order_events(client_id,data) VALUES($1,$2)', [clientId, { status, detail }]);
   }
   async countToday() {
-    return Number((await this.query("SELECT count(*) FROM orders WHERE mode=$1 AND created_at >= (date_trunc('day', now() AT TIME ZONE 'America/New_York') AT TIME ZONE 'America/New_York')", [this.mode])).rows[0].count);
+    return Number((await this.query("SELECT count(*) FROM orders WHERE mode=$1 AND COALESCE((broker_data->>'submittedAt')::timestamptz,created_at) >= (date_trunc('day', now() AT TIME ZONE 'America/New_York') AT TIME ZONE 'America/New_York')", [this.mode])).rows[0].count);
   }
   async fill(f) { await this.query('INSERT INTO fills(id,mode,broker_order_id,data) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING', [f.id, this.mode, f.orderId, f]); }
   async snapshot(kind, data) { await this.query('INSERT INTO snapshots(mode,kind,data) VALUES($1,$2,$3)', [this.mode, kind, data]); }

@@ -1,0 +1,65 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import pg from 'pg';
+import { migrate } from '../src/db/migrate.js';
+import { Store } from '../src/db/store.js';
+import { Engine } from '../src/engine/index.js';
+import { MockBroker, config, signal } from './helpers.js';
+const databaseUrl = process.env.TEST_DATABASE_URL;
+if (!databaseUrl) throw new Error('Set TEST_DATABASE_URL to a local database whose name ends in _test');
+const url = new URL(databaseUrl);
+if (!['localhost', '127.0.0.1'].includes(url.hostname) || !url.pathname.endsWith('_test')) throw new Error('Database tests require localhost and a dedicated *_test database');
+test('PostgreSQL migrations, executor exclusion, audit persistence and restart recovery', async t => {
+  const schema = `test_${randomUUID().replaceAll('-', '')}`;
+  const admin = new pg.Client({ connectionString: databaseUrl }); await admin.connect();
+  await admin.query(`CREATE SCHEMA ${schema}`);
+  const connect = async () => { const c = new pg.Client({ connectionString: databaseUrl, options: `-c search_path=${schema}` }); await c.connect(); return c; };
+  let client = await connect(); let store; let other;
+  t.after(async () => {
+    if (other) await other.end();
+    if (store) await store.close(); else await client.end();
+    await admin.query(`DROP SCHEMA ${schema} CASCADE`); await admin.end();
+  });
+  await t.test('migrations apply once and are repeatable', async () => {
+    await migrate(client); await migrate(client);
+    assert.equal((await client.query('SELECT count(*) FROM schema_migrations')).rows[0].count, '1');
+  });
+  store = new Store(client, 'paper'); await store.acquire();
+  await t.test('second executor cannot acquire ownership', async () => {
+    other = await connect(); const second = new Store(other, 'paper');
+    await assert.rejects(second.acquire(), /Another executor/); await other.end(); other = null;
+  });
+  const broker = new MockBroker(); let engine = new Engine({ store, broker, config: config(), logger: { error() {} } });
+  const s = signal(); let result;
+  await t.test('start, execute and persist complete audit trail', async () => {
+    await engine.control('start'); result = await engine.controlled(s);
+    assert.equal(result.status, 'accepted');
+    assert.equal((await store.list('decisions')).length, 1); assert.equal((await store.list('risk_evaluations')).length, 1);
+    assert.equal((await store.list('order_events')).length, 1); assert.equal((await store.list('signals'))[0].status, 'accepted');
+  });
+  await t.test('unchanged reconciliations do not duplicate order events; fills are unique', async () => {
+    broker.activity = [{ id: 'fill-a', orderId: result.order.id, symbol: 'QQQ', qty: '0.5', price: '500', timestamp: new Date().toISOString() }];
+    await engine.initialize(); await engine.initialize();
+    assert.equal((await store.list('fills')).length, 1); assert.equal((await store.list('order_events')).length, 1);
+  });
+  await t.test('transaction rollback cannot leave a half-written signal', async () => {
+    const id = randomUUID(); await assert.rejects(store.transaction(async () => { await store.addSignal({ ...s, id }); throw new Error('rollback'); }));
+    assert.equal(await store.signal(id), undefined);
+  });
+  await t.test('restart preserves kill switch, stops trading and does not duplicate orders', async () => {
+    await engine.control('kill-switch', true); await store.close(); store = null;
+    client = await connect(); store = new Store(client, 'paper'); await store.acquire();
+    engine = new Engine({ store, broker, config: config(), logger: { error() {} } }); await engine.initialize();
+    assert.equal((await store.state()).killSwitch, true); assert.equal((await store.state()).enabled, false);
+    assert.equal((await engine.controlled(s)).duplicate, true); assert.equal(broker.submissions, 1);
+    assert.equal((await store.list('sessions')).length, 2);
+  });
+  await t.test('partial fill to complete fill and subsequent close persist', async () => {
+    const o = broker.book.get(result.order.clientId); o.status = 'partially_filled'; o.filledQty = '0.5';
+    await engine.initialize(); assert.equal((await store.list('orders'))[0].status, 'partially_filled');
+    o.status = 'filled'; o.filledQty = '1'; broker.holdings = [{ symbol: 'QQQ', qty: '1', marketValue: '500' }];
+    await engine.initialize(); const close = await engine.controlled(signal({ action: 'CLOSE_POSITION', qty: undefined }));
+    assert.equal(close.status, 'accepted'); assert.equal(close.order.side, 'sell'); assert.equal((await store.list('orders')).length, 2);
+  });
+});
