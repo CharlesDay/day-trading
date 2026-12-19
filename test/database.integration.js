@@ -6,6 +6,7 @@ import { migrate } from '../src/db/migrate.js';
 import { Store } from '../src/db/store.js';
 import { Engine } from '../src/engine/index.js';
 import { ParameterRunner } from '../src/strategy/parameter-runner.js';
+import { loadExecutionQuality } from '../src/reporting/execution-quality.js';
 import { MockBroker, config, signal } from './helpers.js';
 const databaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseUrl) throw new Error('Set TEST_DATABASE_URL to a local database whose name ends in _test');
@@ -81,6 +82,11 @@ test('PostgreSQL migrations, executor exclusion, audit persistence and restart r
     assert.equal(report.summary.maxDrawdownUsd, 2);
     assert.equal(report.summary.spreadPriced, 1);
     assert.equal(report.daily[0].day, '2026-12-18');
+    assert.equal(report.activity.evaluations, 4);
+    assert.equal(report.activity.buys, 2);
+    assert.equal(report.activity.closes, 2);
+    assert.equal(report.activity.paperSignals, 0);
+    assert.equal(report.activity.reasons.length, 2);
     assert.equal(report.trades.length, 1);
     assert.equal(report.totalTrades, 2);
     assert.equal((await runner.observationReport(2, { limit: 1, offset: 1 })).trades.length, 1);
@@ -162,9 +168,20 @@ test('PostgreSQL migrations, executor exclusion, audit persistence and restart r
     assert.equal((await store.list('order_events')).length, 1); assert.equal((await store.list('signals'))[0].status, 'accepted');
   });
   await t.test('unchanged reconciliations do not duplicate order events; fills are unique', async () => {
-    broker.activity = [{ id: 'fill-a', orderId: result.order.id, symbol: 'QQQ', qty: '0.5', price: '500', timestamp: new Date().toISOString() }];
+    broker.activity = [{ id: 'fill-a', orderId: result.order.id, symbol: 'QQQ', side: 'buy', qty: '0.5', price: '500', timestamp: new Date().toISOString() }];
     await engine.initialize(); await engine.initialize();
     assert.equal((await store.list('fills')).length, 1); assert.equal((await store.list('order_events')).length, 1);
+  });
+  await t.test('execution report joins the saved decision price to broker fill activity', async () => {
+    const report = await loadExecutionQuality(store);
+    assert.equal(report.total, 1);
+    assert.equal(report.summary.withFills, 1);
+    assert.equal(report.summary.partial, 1);
+    assert.equal(report.summary.withDecisionPrice, 1);
+    assert.equal(report.orders[0].decisionPrice, '500');
+    assert.equal(report.orders[0].filledQty, '0.5');
+    assert.equal(report.orders[0].vwap, '500');
+    assert.equal(report.orders[0].driftBps, 0);
   });
   await t.test('transaction rollback cannot leave a half-written signal', async () => {
     const id = randomUUID(); await assert.rejects(store.transaction(async () => { await store.addSignal({ ...s, id }); throw new Error('rollback'); }));

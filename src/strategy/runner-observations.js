@@ -80,6 +80,17 @@ export async function runnerObservationReport(store, version, { limit = 50, offs
     GROUP BY 1 ORDER BY day DESC LIMIT 90`, [version]);
   const ledger = await store.query(`SELECT ${tradeColumns} FROM parameter_runner_observation_trades
     WHERE version=$1 ORDER BY id DESC LIMIT $2 OFFSET $3`, [version, limit, offset]);
+  const activity = await store.query(`SELECT count(*)::int AS evaluations,
+    count(*) FILTER (WHERE action='BUY')::int AS buys,
+    count(*) FILTER (WHERE action='CLOSE_POSITION')::int AS closes,
+    count(*) FILTER (WHERE action='HOLD')::int AS holds,
+    count(*) FILTER (WHERE outcome='error')::int AS errors,
+    count(*) FILTER (WHERE signal_id IS NOT NULL)::int AS paper_signals,
+    min(bar_at) AS first_bar_at,max(bar_at) AS last_bar_at
+    FROM parameter_runner_evaluations WHERE mode='paper' AND version=$1`, [version]);
+  const reasons = await store.query(`SELECT action,outcome,reason,count(*)::int AS count
+    FROM parameter_runner_evaluations WHERE mode='paper' AND version=$1
+    GROUP BY action,outcome,reason ORDER BY count DESC,action,reason LIMIT 8`, [version]);
   const total = totals.rows[0];
   const completed = number(total.completed), wins = number(total.wins), grossLoss = number(total.gross_loss);
   return { version, state: snapshot.state, values: snapshot.values, createdAt: snapshot.created_at,
@@ -94,6 +105,11 @@ export async function runnerObservationReport(store, version, { limit = 50, offs
     open, daily: daily.rows.reverse().map(row => ({ day: row.day, completed: number(row.completed),
       wins: number(row.wins), realizedPnl: number(row.realized_pnl),
       spreadPriced: number(row.spread_priced), spreadPnl: number(row.spread_pnl) })),
+    activity: { evaluations: number(activity.rows[0].evaluations), buys: number(activity.rows[0].buys),
+      closes: number(activity.rows[0].closes), holds: number(activity.rows[0].holds),
+      errors: number(activity.rows[0].errors), paperSignals: number(activity.rows[0].paper_signals),
+      firstBarAt: activity.rows[0].first_bar_at, lastBarAt: activity.rows[0].last_bar_at,
+      reasons: reasons.rows.map(row => ({ ...row, count: number(row.count) })) },
     trades: ledger.rows, totalTrades: completed + retired + (open ? 1 : 0), limit, offset };
 }
 

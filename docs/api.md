@@ -22,6 +22,7 @@ All mutations require `Content-Type: application/json`, `X-Local-Action: confirm
 | `/strategy/runner/observations?limit=20` | Read-only settings-version list with virtual trade totals; maximum 100 versions |
 | `/strategy/runner/observations/:version?limit=50&offset=0` | Version snapshot, completed-trade statistics, latest 90 close dates and paginated virtual ledger; maximum 100 rows per page |
 | `/strategy/runner/observations/:version.csv` | Full virtual trade CSV for one version, up to 10,000 rows; no brokerage orders |
+| `/execution/quality?limit=50&offset=0` | Latest platform order intents joined to saved risk-check prices and broker FILL activities; bounded to 100 rows per page |
 | `/strategy/runner/replay/config` | Current saved runner settings, historical feed and replay defaults |
 | `/strategy/runner/replays?limit=20` | Saved runner replay summaries |
 | `/strategy/runner/replays/:uuid` | One saved runner replay with full trades and equity curve |
@@ -78,6 +79,8 @@ New runner replay, search and walk-forward records include `dataset.quality` wit
 New runner research runs also use the Alpaca calendar to exclude bars after an early close and schedule forced exits five minutes before that close. Older saved runs retain their original model version and results. Observe-mode trade estimates are separate from actual brokerage fills and account performance.
 
 `GET /strategy/runner` now also returns `observation.spreadPnl`, `spreadPriced`, `passiveHoldPnl` and `dataRecovery`. Spread-aware results count only completed virtual trades with fresh bid/ask quotes at both ends. Paper decisions require a complete latest candle from live stream bars even when older warmup bars were recovered from historical data.
+
+The observation version detail also returns `activity` counts and up to eight common `action`/`outcome`/`reason` groups from persisted runner evaluations. `/execution/quality` is read-only and uses the active account mode. Positive `driftBps`/`driftUsd` indicates adverse price movement from the risk-check trade price to fill VWAP. Missing prices and unfilled orders have null drift. This comparison is not an NBBO best-execution measure.
 
 ## Controlled input
 

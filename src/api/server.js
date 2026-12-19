@@ -2,6 +2,7 @@ import http from 'node:http';
 import { serveUi } from './static.js';
 import { createDashboard } from '../reporting/dashboard.js';
 import { buildJournal } from '../reporting/journal.js';
+import { loadExecutionQuality } from '../reporting/execution-quality.js';
 import { loadConfig } from '../config/index.js';
 import { editableValues, validateEditable, EDITABLE_KEYS } from '../config/editable.js';
 import { randomUUID } from 'node:crypto';
@@ -168,6 +169,13 @@ export function createServer({ engine, store, broker, liveView = null, paperView
             clock, streams: streams.status() }) });
         }
         if (path === '/operations/alerts') return reply(200, { operations: await monitor.snapshot() });
+        if (path === '/execution/quality') {
+          const limit = Number(url.searchParams.get('limit') ?? 50);
+          const offset = Number(url.searchParams.get('offset') ?? 0);
+          if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
+            !Number.isSafeInteger(offset) || offset < 0) fail('Invalid pagination');
+          return reply(200, { execution: await engine.run(() => loadExecutionQuality(store, { limit, offset })) });
+        }
         if (path === '/operations/incidents') {
           const limit = Number(url.searchParams.get('limit') ?? 30);
           if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) fail('Invalid pagination');
@@ -436,7 +444,7 @@ export function createServer({ engine, store, broker, liveView = null, paperView
   return server;
 }
 export function openapi() {
-  const reads = ['/settings', '/strategy/runner', '/strategy/runner/observations', '/strategy/runner/observations/{version}', '/strategy/runner/observations/{version}.csv', '/strategy/runner/replay/config', '/strategy/runner/replays', '/strategy/runner/replays/{id}', '/strategy/runner/sweep/config', '/strategy/runner/sweeps', '/strategy/runner/sweeps/{id}', '/strategy/runner/walk-forward/config', '/strategy/runner/walk-forwards', '/strategy/runner/walk-forwards/{id}', '/strategy/backtest/config', '/strategy/backtests', '/strategy/backtests/{id}', '/strategy/equity/config', '/strategy/equity/backtests', '/strategy/equity/backtests/{id}', '/strategy/equity/sweep/config', '/strategy/equity/sweeps', '/strategy/equity/sweeps/{id}', '/news', '/news/movers', '/news/watchlist', '/news/assessments', '/assistant/status', '/paper/acceptance', '/paper/acceptance/preflight', '/paper/readiness', '/operations/alerts', '/operations/incidents', '/paper/overview', '/live/overview', '/dashboard', '/journal', '/health', '/ready', '/status', '/account', '/positions', '/orders', '/trades', '/signals', '/strategies',
+  const reads = ['/settings', '/strategy/runner', '/strategy/runner/observations', '/strategy/runner/observations/{version}', '/strategy/runner/observations/{version}.csv', '/strategy/runner/replay/config', '/strategy/runner/replays', '/strategy/runner/replays/{id}', '/strategy/runner/sweep/config', '/strategy/runner/sweeps', '/strategy/runner/sweeps/{id}', '/strategy/runner/walk-forward/config', '/strategy/runner/walk-forwards', '/strategy/runner/walk-forwards/{id}', '/execution/quality', '/strategy/backtest/config', '/strategy/backtests', '/strategy/backtests/{id}', '/strategy/equity/config', '/strategy/equity/backtests', '/strategy/equity/backtests/{id}', '/strategy/equity/sweep/config', '/strategy/equity/sweeps', '/strategy/equity/sweeps/{id}', '/news', '/news/movers', '/news/watchlist', '/news/assessments', '/assistant/status', '/paper/acceptance', '/paper/acceptance/preflight', '/paper/readiness', '/operations/alerts', '/operations/incidents', '/paper/overview', '/live/overview', '/dashboard', '/journal', '/health', '/ready', '/status', '/account', '/positions', '/orders', '/trades', '/signals', '/strategies',
     '/performance', '/risk/status', '/clock', '/calendar', '/market/latest', '/market/bars', '/broker/orders',
     '/audit/decisions', '/audit/risk', '/audit/order-events', '/audit/events', '/audit/snapshots', '/audit/sessions'];
   const writes = ['/strategy/runner', '/strategy/runner/replay', '/strategy/runner/sweep', '/strategy/runner/walk-forward', '/strategy/backtest', '/strategy/equity/backtest', '/strategy/equity/sweep', '/news/assessments', '/news/assessments/{id}/analyze', '/news/assessments/{id}/review', '/news/assessments/{id}/submit', '/news/assessments/{id}/close', '/assistant/chat', '/assistant/chatgpt/connect', '/assistant/chatgpt/disconnect', '/assistant/provider', '/orders/preview', '/paper/acceptance/record', '/trading/environment', '/settings', '/trading/start', '/trading/stop', '/trading/kill-switch', '/test/signals', '/positions/close', '/orders/cancel', '/reconcile'];

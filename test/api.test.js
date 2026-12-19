@@ -113,6 +113,17 @@ test('runner observation history is read only and CSV can be downloaded', async 
   assert.equal((await fetch(`${f.url}/api/strategy/runner/observations/3?limit=999`)).status, 400);
   assert.equal(f.broker.submissions, 0);
 });
+test('execution quality endpoint is bounded and never submits an order', async t => {
+  const f = await api(t);
+  f.store.query = async sql => sql.includes('count(*)::int AS total FROM orders') ? { rows: [{ total: 0 }] } : { rows: [] };
+  const response = await fetch(`${f.url}/api/execution/quality?limit=10&offset=0`);
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.execution.total, 0);
+  assert.deepEqual(body.execution.orders, []);
+  assert.equal((await fetch(`${f.url}/api/execution/quality?limit=101`)).status, 400);
+  assert.equal(f.broker.submissions, 0);
+});
 test('runner replay saves research without invoking broker order submission', async t => {
   const runner = { row: async () => ({ version: 7, values: { symbol: 'SPY', shortWindow: 6, longWindow: 18 } }) };
   const replay = { config: row => ({ defaults: { from: '2026-12-01', to: '2026-12-18' }, runnerVersion: row.version }),
