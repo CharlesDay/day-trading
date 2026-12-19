@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { api } from './api.js';
   import HelpTip from './HelpTip.svelte';
+  import RunnerObservationHistory from './RunnerObservationHistory.svelte';
   import { money, signedMoney } from './format.js';
 
   const tips = {
@@ -70,8 +71,9 @@
       {#if status.dataRecovery?.error}<p class="runner-error mt-3">Historical bar recovery: {status.dataRecovery.error}. Paper signals still require a complete live-stream candle.</p>{/if}
       <p class="caption mt-3">Saving settings starts a new observation version with a flat virtual position. Earlier versions remain in the database.</p>
       {#if status.observation?.open}<p class="caption mt-3">Open estimate: {status.observation.open.quantity} shares at {money(status.observation.open.entry_price)} since {shown(status.observation.open.entry_at)}. Unrealized P&amp;L is not included above.</p>{/if}
-      {#if status.observation?.trades?.length}<details class="mt-4"><summary>Virtual trade ledger · {status.observation.trades.length} recent</summary><div class="table-wrap mt-3"><table><thead><tr><th>Entry</th><th>Exit</th><th>Shares</th><th>Trade entry</th><th>Trade exit</th><th>Gross P&amp;L</th><th>Bid/ask P&amp;L</th></tr></thead><tbody>{#each status.observation.trades as trade}<tr><td>{shown(trade.entry_at)}</td><td>{shown(trade.exit_at)}</td><td>{trade.quantity}</td><td>{money(trade.entry_price)}</td><td>{trade.exit_price ? money(trade.exit_price) : '—'}</td><td class:positive={Number(trade.pnl) > 0} class:negative={Number(trade.pnl) < 0}>{trade.pnl == null ? 'Open' : signedMoney(trade.pnl)}</td><td class:positive={Number(trade.spread_pnl) > 0} class:negative={Number(trade.spread_pnl) < 0}>{trade.spread_pnl == null ? '—' : signedMoney(trade.spread_pnl)}</td></tr>{/each}</tbody></table></div></details>{:else}<p class="caption mt-3">No virtual trades yet. Observe mode will start tracking them during regular market hours.</p>{/if}
+      {#if status.observation?.trades?.length}<details class="mt-4"><summary>Virtual trade ledger · {status.observation.trades.length} recent</summary><div class="table-wrap mt-3"><table><thead><tr><th>Entry</th><th>Exit</th><th>Shares</th><th>Trade entry</th><th>Trade exit</th><th>Gross P&amp;L</th><th>Bid/ask P&amp;L</th></tr></thead><tbody>{#each status.observation.trades as trade}<tr><td>{shown(trade.entry_at)}</td><td>{shown(trade.exit_at)}</td><td>{trade.quantity}</td><td>{money(trade.entry_price)}</td><td>{trade.exit_price ? money(trade.exit_price) : '—'}</td><td class:positive={Number(trade.pnl) > 0} class:negative={Number(trade.pnl) < 0}>{trade.retired_at ? 'Retired' : trade.pnl == null ? 'Open' : signedMoney(trade.pnl)}</td><td class:positive={Number(trade.spread_pnl) > 0} class:negative={Number(trade.spread_pnl) < 0}>{trade.spread_pnl == null ? '—' : signedMoney(trade.spread_pnl)}</td></tr>{/each}</tbody></table></div></details>{:else}<p class="caption mt-3">No virtual trades yet. Observe mode will start tracking them during regular market hours.</p>{/if}
     </div>
+    {#key status.version}<RunnerObservationHistory currentVersion={status.version}/>{/key}
     {#if !status.symbolSubscribed}<p class="caption mt-3">Add {status.values.symbol} under <a href="#risk">Risk &amp; controls → Allowed symbols</a>, save, then restart the app before observing it.</p>{/if}
     {#if !status.paperStrategyEnabled || !status.paperAcceptance?.verified}<p class="caption mt-3">Paper buys require a recorded buy/close round trip for this account, <code>PAPER_STRATEGY_ENABLED=true</code> in the ignored .env, and a restart. Observation mode is available now.</p>{/if}
     <form onsubmit={save} class="runner-form">

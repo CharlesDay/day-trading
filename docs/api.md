@@ -19,6 +19,9 @@ All mutations require `Content-Type: application/json`, `X-Local-Action: confirm
 | `/strategy/backtests?limit=50&offset=0` | Saved backtest summaries without the large trade ledger |
 | `/strategy/backtests/:uuid` | One immutable saved run, including exact parameters, dataset SHA-256, and every modeled trade |
 | `/strategy/runner` | Current runner settings/evaluations and `observation` virtual position, completed win/loss counts, estimated realized P&L and recent virtual trades for this settings version |
+| `/strategy/runner/observations?limit=20` | Read-only settings-version list with virtual trade totals; maximum 100 versions |
+| `/strategy/runner/observations/:version?limit=50&offset=0` | Version snapshot, completed-trade statistics, latest 90 close dates and paginated virtual ledger; maximum 100 rows per page |
+| `/strategy/runner/observations/:version.csv` | Full virtual trade CSV for one version, up to 10,000 rows; no brokerage orders |
 | `/strategy/runner/replay/config` | Current saved runner settings, historical feed and replay defaults |
 | `/strategy/runner/replays?limit=20` | Saved runner replay summaries |
 | `/strategy/runner/replays/:uuid` | One saved runner replay with full trades and equity curve |

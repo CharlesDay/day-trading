@@ -53,6 +53,56 @@ test('PostgreSQL migrations, executor exclusion, audit persistence and restart r
     assert.equal(status.open, null);
     assert.equal(status.trades.length, 1);
   });
+  await t.test('observation history keeps settings snapshots and reports full closed-trade risk', async () => {
+    const runner = new ParameterRunner({ store, broker: {}, engine: {},
+      config: { mode: 'paper', symbols: ['SPY'], paperStrategyEnabled: false },
+      acceptance: { current: async () => ({ verified: false }) } });
+    const initial = await runner.row();
+    assert.equal(initial.version, 1);
+    const saved = await runner.configure({ state: 'observe', values: { ...initial.values, shortWindow: 4, longWindow: 12 } });
+    assert.equal(saved.version, 2);
+    const row = { version: 2, values: { symbol: 'SPY' } };
+    await runner.record({ row, kind: 'bar', barAt: '2026-12-18T15:10:00Z',
+      decision: { action: 'BUY', reason: 'test' }, outcome: 'observed',
+      observedFill: { at: '2026-12-18T15:10:02Z', price: 100, quantity: 1 } });
+    await runner.record({ row, kind: 'bar', barAt: '2026-12-18T15:15:00Z',
+      decision: { action: 'CLOSE_POSITION', reason: 'test' }, outcome: 'observed',
+      observedFill: { at: '2026-12-18T15:15:02Z', price: 98, quantity: 1 } });
+    const versions = await runner.observationVersions();
+    assert.deepEqual(versions.map(item => item.version), [2, 1]);
+    assert.equal(versions[0].values.shortWindow, 4);
+    assert.equal(versions[0].completed, 2);
+    assert.equal(versions[0].realizedPnl, 4);
+    const report = await runner.observationReport(2, { limit: 1, offset: 0 });
+    assert.equal(report.summary.completed, 2);
+    assert.equal(report.summary.winRatePct, 50);
+    assert.equal(report.summary.averagePnl, 2);
+    assert.equal(report.summary.profitFactor, 3);
+    assert.equal(report.summary.maxDrawdownUsd, 2);
+    assert.equal(report.summary.spreadPriced, 1);
+    assert.equal(report.daily[0].day, '2026-12-18');
+    assert.equal(report.trades.length, 1);
+    assert.equal(report.totalTrades, 2);
+    assert.equal((await runner.observationReport(2, { limit: 1, offset: 1 })).trades.length, 1);
+    const csv = await runner.observationCsv(2);
+    assert.match(csv, /entry_bid,entry_ask/);
+    assert.equal(csv.trim().split('\n').length, 3);
+    assert.equal(await runner.observationReport(999), null);
+    const third = await runner.configure({ state: 'observe', values: { ...saved.values, shortWindow: 5 } });
+    await runner.record({ row: { version: third.version, values: { symbol: 'SPY' } },
+      kind: 'bar', barAt: '2026-12-18T15:20:00Z',
+      decision: { action: 'BUY', reason: 'test' }, outcome: 'observed',
+      observedFill: { at: '2026-12-18T15:20:02Z', price: 101, quantity: 1 } });
+    assert.equal(Number((await runner.observationPosition(third.version)).quantity), 1);
+    await runner.configure({ state: 'off', values: third.values });
+    assert.equal(await runner.observationPosition(third.version), null);
+    const retired = await runner.observationReport(third.version);
+    assert.equal(retired.summary.completed, 0);
+    assert.equal(retired.summary.retired, 1);
+    assert.equal(retired.totalTrades, 1);
+    assert.match(retired.trades[0].retired_reason, /Settings version changed/);
+    assert.match(await runner.observationCsv(third.version), /Settings version changed/);
+  });
   await t.test('paper settings persist separately from runtime controls', async () => {
     await store.setState({ settings: { MAX_ORDER_VALUE: '250', SYMBOLS: 'QQQ,SPY' }, settingsPending: true, enabled: false });
     const saved = await store.state();

@@ -93,6 +93,33 @@ export function createServer({ engine, store, broker, liveView = null, paperView
           if (!runner) fail('Parameter runner is unavailable', 503);
           return reply(200, { runner: await engine.run(() => runner.status()) });
         }
+        if (path === '/strategy/runner/observations') {
+          if (!runner) fail('Parameter runner is unavailable', 503);
+          const limit = Number(url.searchParams.get('limit') ?? 20);
+          if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) fail('Invalid pagination');
+          return reply(200, { versions: await engine.run(() => runner.observationVersions(limit)) });
+        }
+        const observationPath = /^\/strategy\/runner\/observations\/([1-9]\d*)(\.csv)?$/.exec(path);
+        if (observationPath) {
+          if (!runner) fail('Parameter runner is unavailable', 503);
+          const version = Number(observationPath[1]);
+          if (!Number.isSafeInteger(version) || version > 2147483647) fail('Invalid runner version');
+          if (observationPath[2]) {
+            const csv = await engine.run(() => runner.observationCsv(version));
+            if (csv === null) fail('Runner observation version not found', 404);
+            res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8',
+              'Content-Disposition': `attachment; filename="runner-observe-v${version}.csv"`,
+              'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+            res.end(csv); return;
+          }
+          const limit = Number(url.searchParams.get('limit') ?? 50);
+          const offset = Number(url.searchParams.get('offset') ?? 0);
+          if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
+            !Number.isSafeInteger(offset) || offset < 0) fail('Invalid pagination');
+          const report = await engine.run(() => runner.observationReport(version, { limit, offset }));
+          if (!report) fail('Runner observation version not found', 404);
+          return reply(200, { report });
+        }
         if (path === '/strategy/runner/replay/config') {
           if (!runner) fail('Parameter runner is unavailable', 503);
           return reply(200, { replay: runnerResearch.config(await engine.run(() => runner.row())) });
@@ -409,7 +436,7 @@ export function createServer({ engine, store, broker, liveView = null, paperView
   return server;
 }
 export function openapi() {
-  const reads = ['/settings', '/strategy/runner', '/strategy/runner/replay/config', '/strategy/runner/replays', '/strategy/runner/replays/{id}', '/strategy/runner/sweep/config', '/strategy/runner/sweeps', '/strategy/runner/sweeps/{id}', '/strategy/runner/walk-forward/config', '/strategy/runner/walk-forwards', '/strategy/runner/walk-forwards/{id}', '/strategy/backtest/config', '/strategy/backtests', '/strategy/backtests/{id}', '/strategy/equity/config', '/strategy/equity/backtests', '/strategy/equity/backtests/{id}', '/strategy/equity/sweep/config', '/strategy/equity/sweeps', '/strategy/equity/sweeps/{id}', '/news', '/news/movers', '/news/watchlist', '/news/assessments', '/assistant/status', '/paper/acceptance', '/paper/acceptance/preflight', '/paper/readiness', '/operations/alerts', '/operations/incidents', '/paper/overview', '/live/overview', '/dashboard', '/journal', '/health', '/ready', '/status', '/account', '/positions', '/orders', '/trades', '/signals', '/strategies',
+  const reads = ['/settings', '/strategy/runner', '/strategy/runner/observations', '/strategy/runner/observations/{version}', '/strategy/runner/observations/{version}.csv', '/strategy/runner/replay/config', '/strategy/runner/replays', '/strategy/runner/replays/{id}', '/strategy/runner/sweep/config', '/strategy/runner/sweeps', '/strategy/runner/sweeps/{id}', '/strategy/runner/walk-forward/config', '/strategy/runner/walk-forwards', '/strategy/runner/walk-forwards/{id}', '/strategy/backtest/config', '/strategy/backtests', '/strategy/backtests/{id}', '/strategy/equity/config', '/strategy/equity/backtests', '/strategy/equity/backtests/{id}', '/strategy/equity/sweep/config', '/strategy/equity/sweeps', '/strategy/equity/sweeps/{id}', '/news', '/news/movers', '/news/watchlist', '/news/assessments', '/assistant/status', '/paper/acceptance', '/paper/acceptance/preflight', '/paper/readiness', '/operations/alerts', '/operations/incidents', '/paper/overview', '/live/overview', '/dashboard', '/journal', '/health', '/ready', '/status', '/account', '/positions', '/orders', '/trades', '/signals', '/strategies',
     '/performance', '/risk/status', '/clock', '/calendar', '/market/latest', '/market/bars', '/broker/orders',
     '/audit/decisions', '/audit/risk', '/audit/order-events', '/audit/events', '/audit/snapshots', '/audit/sessions'];
   const writes = ['/strategy/runner', '/strategy/runner/replay', '/strategy/runner/sweep', '/strategy/runner/walk-forward', '/strategy/backtest', '/strategy/equity/backtest', '/strategy/equity/sweep', '/news/assessments', '/news/assessments/{id}/analyze', '/news/assessments/{id}/review', '/news/assessments/{id}/submit', '/news/assessments/{id}/close', '/assistant/chat', '/assistant/chatgpt/connect', '/assistant/chatgpt/disconnect', '/assistant/provider', '/orders/preview', '/paper/acceptance/record', '/trading/environment', '/settings', '/trading/start', '/trading/stop', '/trading/kill-switch', '/test/signals', '/positions/close', '/orders/cancel', '/reconcile'];

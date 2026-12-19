@@ -93,6 +93,26 @@ test('paper acceptance preflight checks the broker without submitting an order',
   assert.equal(closed.preflight.checks.find(check => check.name === 'market_open').passed, false);
   assert.equal(f.broker.submissions, 0);
 });
+test('runner observation history is read only and CSV can be downloaded', async t => {
+  const runner = { observationVersions: async () => [{ version: 3, completed: 2 }],
+    observationReport: async version => version === 3 ? { version, summary: { completed: 2 }, trades: [] } : null,
+    observationCsv: async version => version === 3 ? 'id,version\n1,3\n' : null };
+  const f = await api(t, { runner });
+  const versions = await fetch(`${f.url}/api/strategy/runner/observations`);
+  assert.equal(versions.status, 200);
+  assert.equal((await versions.json()).versions[0].version, 3);
+  const report = await fetch(`${f.url}/api/strategy/runner/observations/3?limit=1&offset=0`);
+  assert.equal(report.status, 200);
+  assert.equal((await report.json()).report.summary.completed, 2);
+  const csv = await fetch(`${f.url}/api/strategy/runner/observations/3.csv`);
+  assert.equal(csv.status, 200);
+  assert.match(csv.headers.get('content-type'), /text\/csv/);
+  assert.match(csv.headers.get('content-disposition'), /runner-observe-v3.csv/);
+  assert.equal(await csv.text(), 'id,version\n1,3\n');
+  assert.equal((await fetch(`${f.url}/api/strategy/runner/observations/999`)).status, 404);
+  assert.equal((await fetch(`${f.url}/api/strategy/runner/observations/3?limit=999`)).status, 400);
+  assert.equal(f.broker.submissions, 0);
+});
 test('runner replay saves research without invoking broker order submission', async t => {
   const runner = { row: async () => ({ version: 7, values: { symbol: 'SPY', shortWindow: 6, longWindow: 18 } }) };
   const replay = { config: row => ({ defaults: { from: '2026-12-01', to: '2026-12-18' }, runnerVersion: row.version }),

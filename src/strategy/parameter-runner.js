@@ -4,6 +4,7 @@ import { tradingDayStart } from '../time.js';
 import { createPaperAcceptance } from '../acceptance/paper.js';
 import { clockSessionClose, sessionExitMinute } from './runner-session.js';
 import { liveCompletedCandle, recoverRunnerBars } from './runner-backfill.js';
+import { listRunnerObservationVersions, runnerObservationReport, runnerObservationCsv } from './runner-observations.js';
 
 export const runnerDescriptor = Object.freeze({ id: 'parameter-sma-intraday', version: '1.1.0', timeframe: '5Min' });
 const STATES = new Set(['off', 'observe', 'paper']);
@@ -26,8 +27,14 @@ export class ParameterRunner {
   async row() {
     const result = await this.store.query('SELECT * FROM parameter_runner WHERE mode=$1', ['paper']);
     if (result.rows[0]) return result.rows[0];
-    return (await this.store.query(`INSERT INTO parameter_runner(mode,version,state,values)
-      VALUES('paper',1,'off',$1) ON CONFLICT(mode) DO UPDATE SET mode=EXCLUDED.mode RETURNING *`, [runnerDefaults])).rows[0];
+    return this.store.transaction(async () => {
+      const row = (await this.store.query(`INSERT INTO parameter_runner(mode,version,state,values)
+        VALUES('paper',1,'off',$1) ON CONFLICT(mode) DO UPDATE SET mode=EXCLUDED.mode RETURNING *`, [runnerDefaults])).rows[0];
+      await this.store.query(`INSERT INTO parameter_runner_versions(mode,version,state,values,created_at)
+        VALUES('paper',$1,$2,$3,$4) ON CONFLICT(mode,version) DO NOTHING`,
+      [row.version, row.state, row.values, row.updated_at]);
+      return row;
+    });
   }
   async ownedQuantity(symbol) {
     const result = await this.store.query(`SELECT COALESCE(sum(CASE WHEN f.data->>'side'='buy'
@@ -39,12 +46,12 @@ export class ParameterRunner {
   }
   async observationPosition(version) {
     const result = await this.store.query(`SELECT quantity,entry_price,entry_at,entry_bid,entry_ask FROM parameter_runner_observation_trades
-      WHERE version=$1 AND exit_at IS NULL ORDER BY id DESC LIMIT 1`, [version]);
+      WHERE version=$1 AND exit_at IS NULL AND retired_at IS NULL ORDER BY id DESC LIMIT 1`, [version]);
     return result.rows[0] ?? null;
   }
   async observationStatus(version) {
     const result = await this.store.query(`SELECT id,symbol,entry_at,entry_price,entry_bid,entry_ask,quantity,
-      exit_at,exit_price,exit_bid,exit_ask,pnl,spread_pnl
+      exit_at,exit_price,exit_bid,exit_ask,pnl,spread_pnl,retired_at,retired_reason
       FROM parameter_runner_observation_trades WHERE version=$1 ORDER BY id DESC LIMIT 30`, [version]);
     const position = await this.observationPosition(version);
     const totals = await this.store.query(`SELECT count(*) FILTER (WHERE exit_at IS NOT NULL)::int AS completed,
@@ -69,6 +76,9 @@ export class ParameterRunner {
       passiveHoldPnl: first && last ? Math.round((Number(last.exit_price) - Number(first.entry_price)) * Number(first.quantity) * 100) / 100 : null,
       trades: result.rows };
   }
+  observationVersions(limit = 20) { return listRunnerObservationVersions(this.store, limit); }
+  observationReport(version, pagination = {}) { return runnerObservationReport(this.store, version, pagination); }
+  observationCsv(version) { return runnerObservationCsv(this.store, version); }
   async status() {
     const row = await this.row();
     const paperAcceptance = await this.acceptance.current();
@@ -98,9 +108,18 @@ export class ParameterRunner {
         throw new Error('Resolve existing positions or open orders for this symbol before enabling paper mode');
       }
     }
-    const updated = (await this.store.query(`UPDATE parameter_runner SET version=version+1,state=$1,values=$2,
-      last_bar_at=$3,updated_at=now() WHERE mode='paper' RETURNING *`, [state, validated, new Date(this.now()).toISOString()])).rows[0];
-    await this.store.event('parameter_runner_configured', { version: updated.version, state, values: validated });
+    const updated = await this.store.transaction(async () => {
+      await this.store.query(`UPDATE parameter_runner_observation_trades
+        SET retired_at=$2,retired_reason='Settings version changed'
+        WHERE version=$1 AND exit_at IS NULL AND retired_at IS NULL`,
+      [prior.version, new Date(this.now()).toISOString()]);
+      const next = (await this.store.query(`UPDATE parameter_runner SET version=version+1,state=$1,values=$2,
+        last_bar_at=$3,updated_at=now() WHERE mode='paper' RETURNING *`, [state, validated, new Date(this.now()).toISOString()])).rows[0];
+      await this.store.query(`INSERT INTO parameter_runner_versions(mode,version,state,values,created_at)
+        VALUES('paper',$1,$2,$3,$4)`, [next.version, next.state, next.values, next.updated_at]);
+      await this.store.event('parameter_runner_configured', { version: next.version, state, values: validated });
+      return next;
+    });
     return { state: updated.state, version: updated.version, values: updated.values, updatedAt: updated.updated_at };
   }
   async minuteBars(symbol, now = this.now()) {
@@ -139,7 +158,7 @@ export class ParameterRunner {
             exit_bid=$5,exit_ask=$6,exit_quote_at=$7,
             spread_pnl=CASE WHEN entry_ask IS NOT NULL AND $5::numeric IS NOT NULL
               THEN ($5::numeric-entry_ask)*quantity ELSE NULL END
-            WHERE version=$4 AND exit_at IS NULL RETURNING id`,
+            WHERE version=$4 AND exit_at IS NULL AND retired_at IS NULL RETURNING id`,
           [observedFill.at, observedFill.price, id, row.version,
             observedFill.quote?.bid ?? null, observedFill.quote?.ask ?? null, observedFill.quote?.timestamp ?? null]);
           if (closed.rows.length !== 1) throw new Error('Observation position could not be closed consistently');
