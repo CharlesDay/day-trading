@@ -11,7 +11,7 @@
     entryStart: 'First New York time when an upward cross may create a new buy. Five-minute candles must be complete.',
     entryEnd: 'Last New York time when a new buy is allowed. A downward cross can still close a runner-owned position later.',
     forceExit: 'New York time when the runner tries to close its own remaining position before the regular session ends. Broker or network problems can prevent the exit.',
-    state: 'Off does nothing. Observe records signals without orders. Paper can submit through the existing risk engine only after the separate paper strategy gate is enabled.',
+    state: 'Off does nothing. Observe records signals without orders. Paper can submit buys only after the real paper buy/close acceptance is recorded for this account and the separate strategy setting is enabled.',
   };
   let status = $state(null);
   let values = $state(null);
@@ -61,9 +61,9 @@
   {#if error}<p class="runner-error" role="alert">{error}</p>{/if}
   {#if message}<p class="runner-message" role="status">{message}</p>{/if}
   {#if status && values}
-    <div class="runner-status"><span>Version {status.version}</span><span>{status.symbolSubscribed ? 'Ticker subscribed' : 'Ticker not in Allowed symbols'}</span><span>{status.tradingEnabled ? 'Paper entries enabled' : 'Paper entries stopped'}</span><span>{status.paperStrategyEnabled ? 'Paper strategy gate enabled' : 'Paper strategy gate locked'}</span></div>
+    <div class="runner-status"><span>Version {status.version}</span><span>{status.symbolSubscribed ? 'Ticker subscribed' : 'Ticker not in Allowed symbols'}</span><span>{status.tradingEnabled ? 'Paper entries enabled' : 'Paper entries stopped'}</span><span>{status.paperStrategyEnabled ? 'Paper strategy setting enabled' : 'Paper strategy setting locked'}</span><span>{status.paperAcceptance?.verified ? 'Paper round trip verified' : 'Paper round trip pending'}</span></div>
     {#if !status.symbolSubscribed}<p class="caption mt-3">Add {status.values.symbol} under <a href="#risk">Risk &amp; controls → Allowed symbols</a>, save, then restart the app before observing it.</p>{/if}
-    {#if !status.paperStrategyEnabled}<p class="caption mt-3">Paper execution requires a completed paper order round trip, <code>PAPER_STRATEGY_ENABLED=true</code> in the ignored .env, and a restart. Observation mode is available now.</p>{/if}
+    {#if !status.paperStrategyEnabled || !status.paperAcceptance?.verified}<p class="caption mt-3">Paper buys require a recorded buy/close round trip for this account, <code>PAPER_STRATEGY_ENABLED=true</code> in the ignored .env, and a restart. Observation mode is available now.</p>{/if}
     <form onsubmit={save} class="runner-form">
       <div class="runner-grid">
         <div class="runner-field"><div class="field-title"><label for="runner-symbol">Ticker</label><HelpTip text={tips.symbol}/></div><input id="runner-symbol" required maxlength="10" bind:value={values.symbol}/></div>
@@ -73,7 +73,7 @@
         <div class="runner-field"><div class="field-title"><label for="runner-entry-start">Entry start · ET</label><HelpTip text={tips.entryStart}/></div><input id="runner-entry-start" type="time" required step="300" bind:value={values.entryStart}/></div>
         <div class="runner-field"><div class="field-title"><label for="runner-entry-end">Entry end · ET</label><HelpTip text={tips.entryEnd}/></div><input id="runner-entry-end" type="time" required step="300" bind:value={values.entryEnd}/></div>
         <div class="runner-field"><div class="field-title"><label for="runner-force-exit">Forced exit · ET</label><HelpTip text={tips.forceExit}/></div><input id="runner-force-exit" type="time" required step="300" bind:value={values.forceExit}/></div>
-        <div class="runner-field"><div class="field-title"><label for="runner-state">Mode</label><HelpTip text={tips.state}/></div><select id="runner-state" bind:value={state}><option value="off">Off</option><option value="observe">Observe signals</option><option value="paper" disabled={!status.paperStrategyEnabled}>Paper orders</option></select></div>
+        <div class="runner-field"><div class="field-title"><label for="runner-state">Mode</label><HelpTip text={tips.state}/></div><select id="runner-state" bind:value={state}><option value="off">Off</option><option value="observe">Observe signals</option><option value="paper" disabled={!status.paperStrategyEnabled || !status.paperAcceptance?.verified}>Paper orders</option></select></div>
       </div>
       <button class="button primary mt-5" type="submit" disabled={saving || mode !== 'paper'}>{saving ? 'Saving…' : 'Save runner settings'}</button>
     </form>

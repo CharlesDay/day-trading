@@ -10,13 +10,14 @@ const minuteBars = closes.flatMap((close, group) => Array.from({ length: 5 }, (_
 })));
 const values = validateRunnerValues({ shortWindow: 2, longWindow: 3, maxNotionalUsd: 800 });
 
-function setup(state, { owned = 0, held = 0, gate = true } = {}) {
+function setup(state, { owned = 0, held = 0, gate = true, accepted = true } = {}) {
   const signals = []; const records = [];
   const row = { state, version: 2, values, last_bar_at: new Date(start).toISOString() };
   const broker = { async clock() { return { open: true }; }, async positions() { return held ? [{ symbol: 'SPY', qty: String(held) }] : []; },
     async latest() { return { symbol: 'SPY', price: '100', timestamp: new Date(start + 20 * 60000).toISOString() }; } };
   const engine = { async process(signal) { signals.push(signal); return { status: 'filled' }; } };
-  const runner = new ParameterRunner({ engine, broker, store: {}, config: { mode: 'paper', symbols: ['SPY'], paperStrategyEnabled: gate },
+  const runner = new ParameterRunner({ engine, broker, store: {}, acceptance: { current: async () => ({ verified: accepted }) },
+    config: { mode: 'paper', symbols: ['SPY'], paperStrategyEnabled: gate },
     now: () => start + 20 * 60000 + 3000 });
   runner.row = async () => row;
   runner.ownedQuantity = async () => owned;
@@ -47,11 +48,19 @@ test('paper mode sends the versioned signal through the engine, with whole-share
 
 test('paper gate and foreign position prevent automatic orders', async () => {
   const gated = setup('paper', { gate: false });
-  assert.equal(await gated.runner.tick(), undefined);
+  assert.equal((await gated.runner.tick()).outcome, 'held');
   assert.equal(gated.signals.length, 0);
+  const unaccepted = setup('paper', { accepted: false });
+  assert.match((await unaccepted.runner.tick()).reason, /acceptance is not recorded/);
+  assert.equal(unaccepted.signals.length, 0);
   const foreign = setup('paper', { held: 1, owned: 0 });
   assert.equal((await foreign.runner.tick()).action, 'HOLD');
   assert.equal(foreign.signals.length, 0);
+});
+
+test('paper mode cannot be selected before account acceptance is recorded', async () => {
+  const { runner } = setup('off', { accepted: false });
+  await assert.rejects(runner.configure({ state: 'paper', values }), /acceptance for this account/);
 });
 
 test('minute history uses only the active feed and one-minute timeframe', async () => {
@@ -69,7 +78,7 @@ test('minute history uses only the active feed and one-minute timeframe', async 
 });
 
 test('forced close retries a quote failure before any signal exists', async () => {
-  const { runner, broker, row, signals, records } = setup('paper', { owned: 1, held: 1 });
+  const { runner, broker, row, signals, records } = setup('paper', { owned: 1, held: 1, gate: false, accepted: false });
   row.last_bar_at = '2026-12-18T20:50:00Z';
   runner.now = () => Date.parse('2026-12-18T20:56:00Z');
   let evaluation;
