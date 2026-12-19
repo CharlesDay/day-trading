@@ -1,6 +1,6 @@
 # Nasdaq paper trading platform
 
-A single-repository JavaScript/Node.js modular monolith for controlled, auditable Alpaca paper trading and local strategy research. PostgreSQL is the only supporting service. The news page offers optional, on-demand AI research on saved evidence; it cannot submit orders or alter rule verdicts. No cloud infrastructure or authentication is included. The local dashboard is built with SvelteKit and Tailwind.
+A single-repository JavaScript/Node.js modular monolith for controlled, auditable Alpaca paper trading and local strategy research. PostgreSQL is the only supporting service. The news page offers optional, on-demand AI research on saved evidence; it cannot submit orders or alter rule verdicts. A read-only AI chat bubble can answer questions with current news, saved assessments, and market status, and navigate the dashboard. No cloud infrastructure or authentication is included. The local dashboard is built with SvelteKit and Tailwind.
 
 **Paper brokerage connectivity is working. The buy/close acceptance round trip is pending market hours. Live order controls are deliberately unavailable.**
 
@@ -50,6 +50,12 @@ This second command requires a running API and a dedicated paper account with no
 When the round trip completes, the app verifies both broker fills and the flat QQQ position, then records the acceptance for the active paper account. Check `GET /api/paper/acceptance` for its status. Both autonomous paper entry paths require this recorded gate: the parameter runner also needs `PAPER_STRATEGY_ENABLED=true`, and the news worker needs `NEWS_PAPER_EXECUTION_ENABLED=true` in the ignored `.env` followed by `npm start`. Approval of a news proposal alone never places an order. See [news and trend observer](docs/news-intelligence.md).
 
 For step-by-step operations, partial fills, cancellations, shutdown, and recovery, see [the runbook](docs/operations.md). Full endpoint details and examples are in [the API guide](docs/api.md), with a basic discovery schema at `/openapi.json`.
+
+## AI chat
+
+Add `OPENAI_API_KEY` to the ignored `.env` file and restart with `npm start`. Click **Ask AI** in the lower right of the dashboard. The assistant can fetch up to five recent Alpaca headlines or saved news assessments per tool call, read the market clock and active mode, and open a dashboard section. It cannot submit, cancel, approve, or close orders; change settings; or switch accounts. Chat history stays in the current browser session and is cleared on reload. Messages and any fetched tool data are sent to OpenAI through the Responses API with `store: false`; API usage may be billed. Broker credentials, account balances, and positions are not included in its tools. The model can make mistakes, so inspect the cited source and dashboard before acting.
+
+The current chat uses an OpenAI API key. OpenAI also documents **Sign in with ChatGPT** for eligible local personal projects, but that separate OAuth and token-storage flow is not connected to this app yet. A ChatGPT subscription is not interchangeable with an API key in `.env`.
 
 ## What is implemented
 

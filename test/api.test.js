@@ -61,6 +61,22 @@ test('AI research endpoint requires an API key and never reaches broker orders b
   assert.equal(f.broker.submissions, 0);
 });
 
+test('chat status and read-only chat endpoint do not submit broker orders', async t => {
+  const f = await api(t, { assistant: {
+    status: () => ({ available: true, tools: ['news'], tradingEnabled: false }),
+    chat: async messages => ({ answer: `Saw: ${messages[0].content}`, actions: [], sources: [] }),
+  } });
+  const status = await (await fetch(`${f.url}/api/assistant/status`)).json();
+  assert.equal(status.assistant.tradingEnabled, false);
+  const response = await fetch(`${f.url}/api/assistant/chat`, { method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Local-Action': 'confirm' },
+    body: JSON.stringify({ messages: [{ role: 'user', content: 'Get news' }] }),
+  });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).result.answer, 'Saw: Get news');
+  assert.equal(f.broker.submissions, 0);
+});
+
 test('settings are validated, persisted as pending and stop paper entries', async t => {
   const f = await api(t);
   const headers = { 'Content-Type': 'application/json', 'X-Local-Action': 'confirm' };

@@ -7,6 +7,7 @@
   import EquityBacktest from '../lib/EquityBacktest.svelte';
   import NewsPage from '../lib/NewsPage.svelte';
   import ParameterRunner from '../lib/ParameterRunner.svelte';
+  import ChatBubble from '../lib/ChatBubble.svelte';
   import { fixedRiskProjection } from '../lib/r-projection.js';
   import { money, signedMoney, number, time, shortTime, human, tone, terminal, orderData } from '../lib/format.js';
   import { api, exportCsv } from '../lib/api.js';
@@ -469,6 +470,8 @@
     </main>
   </div>
 </div>
+
+<ChatBubble onNavigate={navigate}/>
 
 <dialog bind:this={dialog} onclose={() => { confirmation = null; actionError = ''; }} oncancel={event => { if (busy) event.preventDefault(); }}>
   {#if confirmation}<form onsubmit={event => { event.preventDefault(); execute(); }}><div class="modal-heading"><span class="badge" class:green={confirmation.action !== 'environment' || confirmation.mode === 'paper'} class:red={confirmation.action === 'environment' && confirmation.mode === 'live'}>{confirmation.action === 'environment' ? `${confirmation.mode.toUpperCase()} ACCOUNT` : 'PAPER ACCOUNT'}</span><button type="button" class="icon-button" aria-label="Close confirmation" disabled={busy} onclick={() => dialog.close()}><Icon name="close"/></button></div><h2>{confirmTitles[confirmation.action]}</h2><p class="modal-description">{confirmDetails[confirmation.action]}</p>
