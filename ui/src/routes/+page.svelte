@@ -265,7 +265,7 @@
           {:else}
             <div class="banner"><Icon name="info"/><div><strong>{backtestConfig.dataset.name}</strong><p>{backtestConfig.dataset.from} through {backtestConfig.dataset.to} · {(backtestConfig.dataset.bytes / 1048576).toFixed(1)} MB · {backtestConfig.dataset.provenance}</p></div><span class="badge green">RESEARCH ONLY</span></div>
             <section class="panel backtest-history"><h2>Capital and R calculator</h2><p class="caption mt-2">See what the selected replay's R would mean at a fixed dollar risk per trade.</p>
-              <div class="projection-inputs mt-4"><label>Starting capital ($)<input type="number" min="1" step="1" bind:value={projectionCapital}/></label><label>Risk per trade (%)<input type="number" min="0.01" max="100" step="0.1" bind:value={projectionRiskPercent}/></label></div>
+              <div class="projection-inputs mt-4"><div class="strategy-field"><div class="field-title"><label for="projection-capital">Starting capital ($)</label><HelpTip text={help.projectionCapital}/></div><input id="projection-capital" type="number" min="1" step="1" bind:value={projectionCapital}/></div><div class="strategy-field"><div class="field-title"><label for="projection-risk-percent">Risk per trade (%)</label><HelpTip text={help.projectionRiskPercent}/></div><input id="projection-risk-percent" type="number" min="0.01" max="100" step="0.1" bind:value={projectionRiskPercent}/></div></div>
               {#if projectionResult}
                 <p class="caption mt-4">{selectedBacktest ? 'Selected run' : 'Latest saved run'} · {projectionResult.dataset.first} to {projectionResult.dataset.last} · {projectionResult.baseline.totalR.toFixed(2)}R</p>
                 {#if projection}
@@ -301,29 +301,29 @@
                 </div>
                 <h3 class="mt-5">Noise band</h3>
                 <div class="strategy-grid">
-                  <label>Prior sessions<input type="number" min="1" max="100" step="1" bind:value={backtestForm.noiseSessions}/></label>
-                  <label>Band multiplier<input type="number" min="0" max="10" step="0.1" bind:value={backtestForm.noiseMultiplier}/></label>
-                  <label>Gap anchoring<select bind:value={backtestForm.noiseAnchor}><option value="gap">Session open + prior close</option><option value="open">Session open only</option></select></label>
-                  <label>ATR period<input type="number" min="1" max="200" step="1" bind:value={backtestForm.atrPeriod}/></label>
+                  <div class="strategy-field"><div class="field-title"><label for="strategy-noise-sessions">Prior sessions</label><HelpTip text={help.strategyNoiseSessions}/></div><input id="strategy-noise-sessions" type="number" min="1" max="100" step="1" bind:value={backtestForm.noiseSessions}/></div>
+                  <div class="strategy-field"><div class="field-title"><label for="strategy-noise-multiplier">Band multiplier</label><HelpTip text={help.strategyNoiseMultiplier}/></div><input id="strategy-noise-multiplier" type="number" min="0" max="10" step="0.1" bind:value={backtestForm.noiseMultiplier}/></div>
+                  <div class="strategy-field"><div class="field-title"><label for="strategy-noise-anchor">Gap anchoring</label><HelpTip text={help.strategyNoiseAnchor}/></div><select id="strategy-noise-anchor" bind:value={backtestForm.noiseAnchor}><option value="gap">Session open + prior close</option><option value="open">Session open only</option></select></div>
+                  <div class="strategy-field"><div class="field-title"><label for="strategy-atr-period">ATR period</label><HelpTip text={help.strategyAtrPeriod}/></div><input id="strategy-atr-period" type="number" min="1" max="200" step="1" bind:value={backtestForm.atrPeriod}/></div>
                 </div>
                 <h3 class="mt-5">Stops and execution</h3>
                 <div class="strategy-grid">
-                  <label>Initial stop · ATR<input type="number" min="0.1" max="20" step="0.1" bind:value={backtestForm.initialStopAtr}/></label>
-                  <label>Trailing stop · ATR<input type="number" min="0" max="30" step="0.1" bind:value={backtestForm.trailingStopAtr}/></label>
-                  <label>Entry start<input type="time" step="300" bind:value={backtestForm.entryStart}/></label>
-                  <label>Entry end<input type="time" step="300" bind:value={backtestForm.entryEnd}/></label>
-                  <label>Forced exit<input type="time" step="300" bind:value={backtestForm.forceExit}/></label>
-                  <label>Slippage · ticks<input type="number" min="0" max="100" step="0.25" bind:value={backtestForm.slippageTicks}/></label>
-                  <label>Fee per side · USD<input type="number" min="0" max="1000" step="0.01" bind:value={backtestForm.feePerSide}/></label>
-                  <label>Point value · USD<input type="number" min="0.000001" max="10000" step="0.01" bind:value={backtestForm.pointValue}/></label>
-                  <label>Tick size<input type="number" min="0.000001" max="100" step="0.01" bind:value={backtestForm.tickSize}/></label>
+                  <div class="strategy-field"><div class="field-title"><label for="strategy-initial-stop-atr">Initial stop · ATR</label><HelpTip text={help.strategyInitialStopAtr}/></div><input id="strategy-initial-stop-atr" type="number" min="0.1" max="20" step="0.1" bind:value={backtestForm.initialStopAtr}/></div>
+                  <div class="strategy-field"><div class="field-title"><label for="strategy-trailing-stop-atr">Trailing stop · ATR</label><HelpTip text={help.strategyTrailingStopAtr}/></div><input id="strategy-trailing-stop-atr" type="number" min="0" max="30" step="0.1" bind:value={backtestForm.trailingStopAtr}/></div>
+                  <div class="strategy-field"><div class="field-title"><label for="strategy-entry-start">Entry start</label><HelpTip text={help.strategyEntryStart}/></div><input id="strategy-entry-start" type="time" step="300" bind:value={backtestForm.entryStart}/></div>
+                  <div class="strategy-field"><div class="field-title"><label for="strategy-entry-end">Entry end</label><HelpTip text={help.strategyEntryEnd}/></div><input id="strategy-entry-end" type="time" step="300" bind:value={backtestForm.entryEnd}/></div>
+                  <div class="strategy-field"><div class="field-title"><label for="strategy-force-exit">Forced exit</label><HelpTip text={help.strategyForceExit}/></div><input id="strategy-force-exit" type="time" step="300" bind:value={backtestForm.forceExit}/></div>
+                  <div class="strategy-field"><div class="field-title"><label for="strategy-slippage-ticks">Slippage · ticks</label><HelpTip text={help.strategySlippageTicks}/></div><input id="strategy-slippage-ticks" type="number" min="0" max="100" step="0.25" bind:value={backtestForm.slippageTicks}/></div>
+                  <div class="strategy-field"><div class="field-title"><label for="strategy-fee-per-side">Fee per side · USD</label><HelpTip text={help.strategyFeePerSide}/></div><input id="strategy-fee-per-side" type="number" min="0" max="1000" step="0.01" bind:value={backtestForm.feePerSide}/></div>
+                  <div class="strategy-field"><div class="field-title"><label for="strategy-point-value">Point value · USD</label><HelpTip text={help.strategyPointValue}/></div><input id="strategy-point-value" type="number" min="0.000001" max="10000" step="0.01" bind:value={backtestForm.pointValue}/></div>
+                  <div class="strategy-field"><div class="field-title"><label for="strategy-tick-size">Tick size</label><HelpTip text={help.strategyTickSize}/></div><input id="strategy-tick-size" type="number" min="0.000001" max="100" step="0.01" bind:value={backtestForm.tickSize}/></div>
                 </div>
                 <h3 class="mt-5">Test range</h3>
                 <div class="strategy-grid">
-                  <label>From<input type="date" bind:value={backtestForm.from}/></label>
-                  <label>Through<input type="date" bind:value={backtestForm.to}/></label>
+                  <div class="strategy-field"><div class="field-title"><label for="strategy-from">From</label><HelpTip text={help.strategyFrom}/></div><input id="strategy-from" type="date" bind:value={backtestForm.from}/></div>
+                  <div class="strategy-field"><div class="field-title"><label for="strategy-to">Through</label><HelpTip text={help.strategyTo}/></div><input id="strategy-to" type="date" bind:value={backtestForm.to}/></div>
                 </div>
-                <label class="check-option mt-5"><input type="checkbox" bind:checked={backtestChecks}/><span><strong>Run robustness tests</strong><small>Includes 100 random-direction runs and the 80-combination parameter grid.</small></span></label>
+                <div class="check-option mt-5"><label for="strategy-checks"><input id="strategy-checks" type="checkbox" bind:checked={backtestChecks}/><span><strong>Run robustness tests</strong><small>Includes 100 random-direction runs and the 80-combination parameter grid.</small></span></label><HelpTip text={help.strategyChecks}/></div>
                 <button class="button primary full mt-5" type="submit" disabled={backtestRunning}>{backtestRunning ? 'Running historical replay…' : 'Run backtest'}</button>
               </form>
               <div class="strategy-results">
