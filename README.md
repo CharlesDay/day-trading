@@ -1,6 +1,6 @@
 # Nasdaq paper trading platform
 
-A single-repository JavaScript/Node.js modular monolith for Phase 1: controlled, auditable Alpaca paper trading. PostgreSQL is the only supporting service. No production strategy, AI, backtesting, cloud infrastructure, or authentication is included. The local dashboard is built with SvelteKit and Tailwind.
+A single-repository JavaScript/Node.js modular monolith for controlled, auditable Alpaca paper trading and local strategy research. PostgreSQL is the only supporting service. No production strategy, AI, cloud infrastructure, or authentication is included. The local dashboard is built with SvelteKit and Tailwind.
 
 **Implementation is available; Phase 1 brokerage acceptance is still pending real paper credentials and a market-hours round trip. Live order controls are deliberately unavailable.**
 
@@ -59,6 +59,7 @@ For step-by-step operations, partial fills, cancellations, shutdown, and recover
 - Risk checks for cash/no leverage, long-only positions, position/order/portfolio caps, daily loss and trade count, allowed symbols, market hours, stale inputs, stopped entries and kill switch.
 - Persisted signals, decisions, risk evaluations/context, order transitions, fills, account/position snapshots, bars, sessions, controls and execution errors.
 - Local management API, Docker Compose, migrations and automated tests.
+- Configurable NQ five-minute historical replay with saved parameter sets, dataset identity, metrics, robustness checks and full trade ledgers.
 
 ## Repository
 
@@ -86,7 +87,7 @@ From the project folder, run **`npm start`** (or double-click `Start.command` on
 
 `npm stop` stops the containers while preserving PostgreSQL data. `npm run logs` follows engine logs. `npm run status` shows container status. `npm run ui:dev` starts Vite on 127.0.0.1:5173 for UI development after the backend is running; normal use only needs `npm start`. `npm run build` builds the static SvelteKit assets. For a changed `APP_PORT`, use that localhost port in the browser.
 
-The dashboard shows broker connection and market hours, cash/equity, positions, open orders, a recorded account-equity chart, signal/risk audit, and an FIFO trade journal. It refreshes every 15 seconds. The journal pairs fills into long-position cycles, reports realized P&L and win/loss outcomes only after a cycle closes, and separates platform-only from account-wide activity. Partial exits show realized P&L while the trade remains open. Unknown cost basis, inventory differences, fees, cash flows, and corporate actions are called out rather than estimated. `Export CSV` downloads the visible scope's complete journal rows.
+The dashboard shows broker connection and market hours, cash/equity, positions, open orders, a recorded account-equity chart, signal/risk audit, an FIFO trade journal, and a Strategy lab. The lab runs the local NQ replay with editable defaults and saves every successful test to PostgreSQL. Its history cards reopen exact parameters, strategy version, dataset SHA-256, metrics, checks, and every modeled fill. The rest of the dashboard refreshes every 15 seconds. The journal pairs fills into long-position cycles, reports realized P&L and win/loss outcomes only after a cycle closes, and separates platform-only from account-wide activity. Partial exits show realized P&L while the trade remains open. Unknown cost basis, inventory differences, fees, cash flows, and corporate actions are called out rather than estimated. `Export CSV` downloads the visible scope's complete journal rows.
 
 Paper controls are explicit: start/stop entries, emergency stop, cancel an open order, close a position, and submit a controlled test signal. Each order action opens a review dialog. A request with an uncertain browser response keeps its signal ID in local browser storage for an idempotent retry. The engine's risk checks and broker reconciliation remain authoritative. The dashboard is bound to localhost and has no authentication; do not expose port 3000 publicly.
 
@@ -107,3 +108,9 @@ Set all six `MAX_*` limits explicitly in `.env` before choosing **Make live acti
 ### Editing operating settings
 
 Open **Risk & controls → Edit settings** in the active account to change order, position, exposure, daily-loss, trade-count, and data-age limits. The same form edits allowed symbols, IEX/SIP feed, candle interval, and reconciliation interval. Settings are validated with the startup validator and saved in PostgreSQL for the active environment. Saving stops new entries; run `npm start` to apply them. The risk screen shows pending changes, and paper entries cannot be re-enabled until restart. Saved values override the corresponding `.env` values at startup. `.env` remains the place for Alpaca credentials, database connection, process host/port, and the live-trading gate; those sensitive or process-level settings are intentionally unavailable in the browser. Shorting and leverage are unsupported in this phase.
+
+## Strategy research
+
+See [NQ breakout strategy](docs/nq-breakout-strategy.md) for replay rules, datasets, saved runs, and reproduction commands. Run `npm run test:strategy` for the strategy tests. Local CSV data and JSON research reports are kept in ignored `data/` and `reports/` directories.
+
+The active workspace is `/Users/user/projects/day-trading`. Run all development, tests, and local startup commands from this repository.

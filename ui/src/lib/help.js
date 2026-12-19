@@ -37,5 +37,9 @@ export const help = Object.freeze({
   limitPrice: 'For a buy, the highest acceptable price per share; for a sell, the lowest acceptable price. A limit order may not fill.',
   orderReason: 'A short note saved with the signal and its audit trail so you can review why the order was placed.',
   killSwitch: 'Persistently blocks new exposure across restarts. It does not cancel working orders or sell positions.',
-  orderStatus: 'The latest broker-confirmed order state. Unknown means the outcome could not be confirmed and needs review.'
+  orderStatus: 'The latest broker-confirmed order state. Unknown means the outcome could not be confirmed and needs review.',
+  strategyMaPeriod: 'Number of completed five-minute candles used for the average closing price. A longer period smooths more price movement; entries require the average to be rising for a buy or falling for a short.',
+  strategyBreakoutLookback: 'Number of earlier completed five-minute candles checked for a breakout. A buy needs to close above every high in this window; a short needs to close below every low. Larger values require a bigger breakout.',
+  strategyEfficiencyPeriod: 'Number of completed five-minute price changes used to judge how directly price moved. A longer period measures the trend over more time.',
+  strategyEfficiencyThreshold: 'Minimum directional movement divided by total price movement over the efficiency period, from 0 to 1. A higher value rejects more choppy moves; 0.40 means more than 40% of the movement must be directional.'
 });

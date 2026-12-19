@@ -27,6 +27,8 @@ services:
       PORT: "3000"
     ports:
       - "127.0.0.1:${APP_PORT:-3000}:3000"
+    volumes:
+      - ./data:/app/data:ro
     depends_on:
       postgres:
         condition: service_healthy

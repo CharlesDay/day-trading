@@ -3,8 +3,8 @@ import http from 'node:http';
 import assert from 'node:assert/strict';
 import { createServer } from '../src/api/server.js';
 import { fixture, signal } from './helpers.js';
-async function api(t) {
-  const f = fixture(); const server = createServer({ ...f, streams: { status: () => ({ market: 'stopped', orders: 'stopped' }) }, logger: { error() {} } });
+async function api(t, options = {}) {
+  const f = fixture(); const server = createServer({ ...f, streams: { status: () => ({ market: 'stopped', orders: 'stopped' }) }, logger: { error() {} }, ...options });
   await new Promise((resolve, reject) => { server.on('error', reject); server.listen(0, '127.0.0.1', resolve); });
   t.after(() => new Promise(resolve => server.close(resolve)));
   return { ...f, url: `http://127.0.0.1:${server.address().port}` };
@@ -62,4 +62,36 @@ test('account switch requires configured target credentials and preserves active
   assert.equal(response.status, 400);
   assert.match((await response.json()).error, /credentials/);
   assert.equal((await f.store.state()).enabled, before.enabled);
+});
+
+test('strategy API saves completed runs and reopens their full ledger without broker orders', async t => {
+  const report = { values: { maPeriod: 16 }, dataset: { file: 'fixture.csv' },
+    baseline: { trades: 1, totalR: 2 }, trades: [{ r: 2 }] };
+  const f = await api(t, { backtest: {
+    config: async () => ({ defaults: report.values }),
+    run: async body => { if (body.checks !== false) throw new Error('checks must be false'); return report; },
+  } });
+  let saved;
+  f.store.saveBacktest = async run => (saved = { id: '12345678-1234-1234-1234-123456789abc', mode: 'paper',
+    strategy_id: run.strategyId, strategy_version: run.strategyVersion, dataset: run.dataset,
+    parameters: run.parameters, result: run.result, checks_requested: run.checksRequested });
+  f.store.backtests = async () => [{ ...saved, result: { baseline: saved.result.baseline } }];
+  f.store.backtest = async id => id === saved.id ? saved : undefined;
+  const post = body => fetch(`${f.url}/api/strategy/backtest`, { method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Local-Action': 'confirm' }, body: JSON.stringify(body) });
+  assert.equal((await (await fetch(`${f.url}/api/strategy/backtest/config`)).json()).backtest.defaults.maPeriod, 16);
+  assert.equal((await post({ checks: 'invalid' })).status, 400);
+  assert.equal(saved, undefined);
+  const response = await post({ values: report.values, checks: false });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).result.result.trades, undefined);
+  const history = await (await fetch(`${f.url}/api/strategy/backtests`)).json();
+  assert.equal(history.runs[0].id, saved.id);
+  assert.equal(history.runs[0].result.trades, undefined);
+  const detail = await (await fetch(`${f.url}/api/strategy/backtests/${saved.id}`)).json();
+  assert.deepEqual(detail.run.result.trades, report.trades);
+  assert.deepEqual(detail.run.parameters, report.values);
+  assert.equal((await fetch(`${f.url}/api/strategy/backtests?limit=NaN`)).status, 400);
+  assert.equal((await fetch(`${f.url}/api/strategy/backtests/00000000-0000-0000-0000-000000000000`)).status, 404);
+  assert.equal(f.broker.submissions, 0);
 });

@@ -59,6 +59,21 @@ export class Store {
   async fill(f) { await this.query('INSERT INTO fills(id,mode,broker_order_id,data) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING', [f.id, this.mode, f.orderId, f]); }
   async snapshot(kind, data) { await this.query('INSERT INTO snapshots(mode,kind,data) VALUES($1,$2,$3)', [this.mode, kind, JSON.stringify(data)]); }
   async market(kind, data) { await this.query('INSERT INTO market_data(mode,kind,data) VALUES($1,$2,$3)', [this.mode, kind, JSON.stringify(data)]); }
+  async saveBacktest(run) {
+    const id = randomUUID();
+    return (await this.query(`INSERT INTO backtest_runs
+      (id,mode,strategy_id,strategy_version,dataset,parameters,result,checks_requested)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id,mode,strategy_id,strategy_version,dataset,parameters,result,checks_requested,created_at`,
+    [id, this.mode, run.strategyId, run.strategyVersion, run.dataset, run.parameters, run.result, run.checksRequested])).rows[0];
+  }
+  async backtests(limit = 50, offset = 0) {
+    return (await this.query(`SELECT id,mode,strategy_id,strategy_version,dataset,parameters,
+      result-'trades' AS result,checks_requested,created_at
+      FROM backtest_runs ORDER BY created_at DESC LIMIT $1 OFFSET $2`, [limit, offset])).rows;
+  }
+  async backtest(id) {
+    return (await this.query('SELECT * FROM backtest_runs WHERE id=$1', [id])).rows[0];
+  }
   async list(name, limit = 100, offset = 0) {
     const direct = new Set(['signals', 'orders', 'fills', 'snapshots', 'market_data', 'events', 'sessions']);
     const linked = new Set(['decisions', 'risk_evaluations', 'order_events']);

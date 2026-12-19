@@ -9,3 +9,6 @@ coverage/
 .idea/
 .svelte-kit/
 ui/build/
+/data/*.csv
+/data/*.csv.gz
+/reports/*.json

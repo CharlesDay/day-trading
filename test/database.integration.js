@@ -23,7 +23,7 @@ test('PostgreSQL migrations, executor exclusion, audit persistence and restart r
   });
   await t.test('migrations apply once and are repeatable', async () => {
     await migrate(client); await migrate(client);
-    assert.equal((await client.query('SELECT count(*) FROM schema_migrations')).rows[0].count, '3');
+    assert.equal((await client.query('SELECT count(*) FROM schema_migrations')).rows[0].count, '4');
     assert.equal((await client.query('SELECT active_mode FROM environment_selection WHERE id=1')).rows[0].active_mode, 'paper');
   });
   store = new Store(client, 'paper'); await store.acquire();
@@ -34,6 +34,15 @@ test('PostgreSQL migrations, executor exclusion, audit persistence and restart r
     assert.equal(saved.settingsPending, true);
     await store.setState({ settingsPending: false });
     assert.equal((await store.state()).settings.SYMBOLS, 'QQQ,SPY');
+  });
+  await t.test('backtests preserve exact parameters and detailed results', async () => {
+    const saved = await store.saveBacktest({ strategyId: 'nq5m-breakout', strategyVersion: '1.0.0',
+      dataset: { rows: 10 }, parameters: { maPeriod: 16 },
+      result: { baseline: { totalR: 2.5 }, trades: [{ r: 2.5 }] }, checksRequested: false });
+    const summary = (await store.backtests())[0];
+    assert.equal(summary.id, saved.id); assert.equal(summary.parameters.maPeriod, 16); assert.equal(summary.result.trades, undefined);
+    const detail = await store.backtest(saved.id);
+    assert.equal(detail.result.trades[0].r, 2.5);
   });
   await t.test('second executor cannot acquire ownership', async () => {
     other = await connect(); const second = new Store(other, 'paper');

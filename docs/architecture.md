@@ -2,7 +2,7 @@
 
 ## Scope and milestones
 
-The current instruction to proceed supersedes the brief's approval checkpoint. JavaScript/Node replaces Python/FastAPI/SQLAlchemy/Pydantic. Phase 1's explicit “no frontend” boundary is retained; a later SvelteKit frontend can call this API from the same repository. No future phase is implemented.
+JavaScript/Node replaces the original Python/FastAPI plan. The repository now includes a local SvelteKit dashboard and an isolated historical strategy research path. Brokerage acceptance still requires a paper trading round trip during market hours.
 
 1. Foundation: environment isolation, PostgreSQL migrations, normalized broker contract and local Compose.
 2. Execution: controlled signals, decision/risk checks, durable intent, order lifecycle and restart recovery.
@@ -65,7 +65,7 @@ IEX is a single exchange; SIP consolidates US exchanges and requires appropriate
 
 ## Boundaries and known limitations
 
-No distributed executor, authentication, remote hosting, automated strategy loop, AI or backtesting. Management is localhost-only by default. Docker binds inside its container to all interfaces with host ports explicitly mapped to localhost. Browser-origin requests and unexpected Host headers are denied; mutation requests require a custom confirmation header. This is accidental-request protection, not authentication. Any local process with access can operate the API.
+No distributed executor, authentication, remote hosting, automated strategy loop or AI. Historical backtesting is a local research path and cannot submit broker orders. Completed runs are immutable PostgreSQL records containing validated parameters, strategy and dataset identity, results, and the modeled trade ledger. Management is localhost-only by default. Docker binds inside its container to all interfaces with host ports explicitly mapped to localhost. Browser-origin requests and unexpected Host headers are denied; mutation requests require a custom confirmation header. This is accidental-request protection, not authentication. Any local process with access can operate the API.
 
 An operational backlog remains for historical correction windows beyond 24 hours, retention/partitioning of growing snapshots/bars, stronger hardening before remote use, production-grade metrics, and broker-backed load/latency validation. The small API serializes broker reads with order work, prioritizing correctness over throughput. API descriptions are a basic OpenAPI discovery document; the full request contract is documented in the API guide.
 

@@ -11,6 +11,7 @@ WORKDIR /app
 COPY package*.json ./
 RUN npm ci --omit=dev
 COPY --chown=node:node src ./src
+COPY --chown=node:node scripts ./scripts
 COPY --chown=node:node migrations ./migrations
 COPY --from=build --chown=node:node /app/ui/build ./ui/build
 USER node

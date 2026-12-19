@@ -20,7 +20,11 @@
     "status": "node scripts/local.js status",
     "build": "vite build",
     "ui:dev": "vite dev",
-    "ui:check": "svelte-kit sync && svelte-check --tsconfig ./ui/jsconfig.json"
+    "ui:check": "svelte-kit sync && svelte-check --tsconfig ./ui/jsconfig.json",
+    "test:strategy": "node --test test/nq.test.js",
+    "backtest:nq": "node scripts/nq-backtest.js",
+    "data:cost:nq": "node --env-file-if-exists=.env scripts/databento-nq.js cost",
+    "data:download:nq": "node --env-file-if-exists=.env scripts/databento-nq.js download"
   },
   "dependencies": {
     "decimal.js": "10.6.0",

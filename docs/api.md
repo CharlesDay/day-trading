@@ -15,6 +15,9 @@ All mutations require `Content-Type: application/json`, `X-Local-Action: confirm
 | `/trades` | Persisted actual fill activities |
 | `/signals` | Signals and their last execution status |
 | `/strategies` | Controlled validation strategy descriptor |
+| `/strategy/backtest/config` | Backtest defaults, strategy version, and local NQ dataset identity |
+| `/strategy/backtests?limit=50&offset=0` | Saved backtest summaries without the large trade ledger |
+| `/strategy/backtests/:uuid` | One immutable saved run, including exact parameters, dataset SHA-256, and every modeled trade |
 | `/performance` | Account equity change since previous close, not strategy attribution |
 | `/clock` | Broker market clock, next open/close |
 | `/calendar?start=2026-12-01&end=2026-12-31` | Trading sessions, holidays and early-close times from Alpaca |
@@ -37,6 +40,9 @@ Local collection endpoints accept `limit` (1–500, default 100) and `offset` (d
 | `/positions/close` | Same signal input with action forced to `CLOSE_POSITION`; requires ID and symbol |
 | `/orders/cancel` | `{"orderId":"broker UUID"}`; explicit cancel followed by reconciliation |
 | `/reconcile` | `{}`; refresh orders, fill activities and portfolio snapshots |
+| `/strategy/backtest` | `{"values":{...},"checks":false}`; validate, replay, and save the completed test in PostgreSQL |
+
+Successful backtests are saved automatically. Each record includes the active paper/live environment label, strategy ID and version, all validated parameters, dataset metadata and SHA-256, metrics, comparison runs, optional robustness checks, and the full trade ledger. Invalid or interrupted tests are not saved as completed runs. History is immutable through the API: there are no update or delete routes.
 
 ## Controlled input
 

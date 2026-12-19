@@ -17,8 +17,12 @@
   let orderAction = $state('BUY'); let orderSymbol = $state('QQQ'); let orderQty = $state(1);
   let orderType = $state('limit'); let limitPrice = $state(''); let reason = $state('Controlled paper test from dashboard');
   let pendingOrder = $state(null); let selectedTrade = $state(null);
+  let backtestConfig = $state(null); let backtestForm = $state({}); let backtestResult = $state(null);
+  let backtestError = $state(''); let backtestRunning = $state(false); let backtestChecks = $state(false);
+  let backtestRuns = $state([]); let selectedBacktest = $state(null); let backtestHistoryLoading = $state(false);
   const nav = [{ id: 'overview', label: 'Overview', icon: 'overview' }, { id: 'journal', label: 'Trade journal', icon: 'journal' },
-    { id: 'orders', label: 'Orders', icon: 'orders' }, { id: 'signals', label: 'Signals & decisions', icon: 'signal' }, { id: 'risk', label: 'Risk & controls', icon: 'shield' }];
+    { id: 'orders', label: 'Orders', icon: 'orders' }, { id: 'signals', label: 'Signals & decisions', icon: 'signal' },
+    { id: 'strategy', label: 'Strategy lab', icon: 'trend' }, { id: 'risk', label: 'Risk & controls', icon: 'shield' }];
   const journalData = $derived(journal ?? data?.journal);
   const stats = $derived(journalData?.summary?.[scope]);
   const openOrders = $derived((data?.orders ?? []).filter(o => !terminal.has(o.status)));
@@ -64,9 +68,54 @@
     try { await api('/settings', { values: settingsForm }); editingSettings = false; await refresh(); notice = { kind: 'success', text: 'Settings saved for the active account. Run npm start to apply the changes.' }; }
     catch (e) { settingsError = e.message; } finally { settingsSaving = false; }
   }
-  function navigate(id) { accountView = data?.mode ?? 'paper'; tab = id; selectedTrade = null; audit = null; window.location.hash = id; if (id === 'journal') refresh(); }
+  async function loadBacktestConfig() {
+    if (backtestConfig) { if (!backtestRuns.length) loadBacktestHistory(); return; }
+    backtestError = '';
+    try {
+      backtestConfig = (await api('/strategy/backtest/config')).backtest;
+      let saved = {};
+      try { saved = JSON.parse(localStorage.getItem('day-trading.backtest-values') ?? '{}'); } catch { /* Ignore corrupt local preferences. */ }
+      backtestForm = { ...backtestConfig.defaults, ...saved };
+      await loadBacktestHistory();
+    } catch (e) { backtestError = e.message; }
+  }
+  async function loadBacktestHistory() {
+    if (backtestHistoryLoading) return;
+    backtestHistoryLoading = true;
+    try { backtestRuns = (await api('/strategy/backtests?limit=100')).runs; }
+    catch (e) { backtestError = e.message; }
+    finally { backtestHistoryLoading = false; }
+  }
+  async function openBacktest(id) {
+    backtestError = '';
+    try {
+      selectedBacktest = (await api(`/strategy/backtests/${id}`)).run;
+      backtestResult = selectedBacktest.result;
+    } catch (e) { backtestError = e.message; }
+  }
+  async function runBacktest() {
+    if (backtestRunning) return;
+    backtestRunning = true; backtestError = '';
+    try {
+      const response = await api('/strategy/backtest', { values: backtestForm, checks: backtestChecks });
+      selectedBacktest = response.result;
+      backtestResult = selectedBacktest.result;
+      backtestRuns = [selectedBacktest, ...backtestRuns.filter(run => run.id !== selectedBacktest.id)];
+      localStorage.setItem('day-trading.backtest-values', JSON.stringify(backtestForm));
+    } catch (e) { backtestError = e.message; }
+    finally { backtestRunning = false; }
+  }
+  function resetBacktest() {
+    backtestForm = { ...backtestConfig.defaults }; backtestResult = null; selectedBacktest = null; backtestError = '';
+    localStorage.removeItem('day-trading.backtest-values');
+  }
+  function clockMinute(value) {
+    const hour = Math.floor(value / 60), minute = value % 60;
+    return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+  }
+  function navigate(id) { accountView = data?.mode ?? 'paper'; tab = id; selectedTrade = null; audit = null; window.location.hash = id; if (id === 'journal') refresh(); if (id === 'strategy') loadBacktestConfig(); }
   onMount(() => {
-    const syncHash = () => { const id = location.hash.slice(1); if (nav.some(n => n.id === id)) tab = id; };
+    const syncHash = () => { const id = location.hash.slice(1); if (nav.some(n => n.id === id)) { tab = id; if (id === 'strategy') loadBacktestConfig(); } };
     syncHash(); window.addEventListener('hashchange', syncHash);
     try { pendingOrder = JSON.parse(localStorage.getItem('day-trading.pending-order') ?? 'null'); } catch { /* Ignore corrupt local storage, never execute it. */ }
     let disposed = false; let timer;
@@ -159,8 +208,8 @@
   <div class="main-shell">
     <header class="topbar"><div class="breadcrumb">Workspace <span>/</span> <strong>{title}</strong></div><div class="flex items-center gap-4"><div class="segmented account-switch" aria-label="Account view"><button class:chosen={accountView === 'paper'} onclick={() => switchAccount('paper')}>Paper</button><button class:chosen={accountView === 'live'} onclick={() => switchAccount('live')}>Live</button></div><HelpTip text={help.accountView} placement="bottom" align="right"/><span class="badge" class:green={data?.mode === 'paper'} class:red={data?.mode === 'live'}>{data?.mode === 'live' ? 'LIVE ACTIVE · READ ONLY' : 'PAPER ACTIVE'}</span><HelpTip text={help.activeMode} placement="bottom" align="right"/><span class="top-connection"><i class:online={data?.connected && !error}></i>{error ? 'Engine offline' : data?.connected ? 'Engine connected' : 'Engine connecting'}</span></div></header>
     <main>
-      <div class="route-anchors" aria-hidden="true"><span id="overview"></span><span id="journal"></span><span id="orders"></span><span id="signals"></span><span id="risk"></span></div>
-      <div class="page-heading"><div><div class="eyebrow">YOUR EDGE STARTS WITH VISIBILITY</div><h1>{tab === 'risk' && data?.mode === 'live' && accountView === 'live' ? 'Risk & controls' : accountView === 'live' ? 'Live account overview' : data?.mode === 'live' ? 'Paper account overview' : tab === 'overview' ? 'Portfolio overview' : title}</h1><p>{tab === 'risk' && data?.mode === 'live' && accountView === 'live' ? 'Review and edit the limits saved for your live account. Live order controls remain disabled.' : accountView === 'live' ? 'Balances and holdings from your live Alpaca account. Viewing only.' : data?.mode === 'live' ? 'Balances and holdings from your paper account. Viewing only.' : tab === 'overview' ? 'Your account, execution, and outcomes. All in one place.' : tab === 'journal' ? 'From the first fill to the final exit. Every trade accounted for.' : tab === 'orders' ? 'Follow every order from intent to its final broker status.' : tab === 'signals' ? 'See what was proposed, what passed, and why.' : 'Hard limits and deliberate controls for your paper account.'}</p></div><div class="heading-actions"><button class="button secondary icon-button" aria-label="Refresh dashboard" disabled={refreshing} onclick={refresh}><Icon name="refresh"/></button><button class="button primary" style:display={accountView === 'live' || data?.mode === 'live' ? 'none' : undefined} disabled={!canOrder || !!pendingOrder} onclick={() => confirm('order')} title={!marketOpen ? 'Paper orders require an open market' : 'Create an explicit paper test signal'}><Icon name="plus" size={18}/>Paper order</button></div></div>
+      <div class="route-anchors" aria-hidden="true"><span id="overview"></span><span id="journal"></span><span id="orders"></span><span id="signals"></span><span id="strategy"></span><span id="risk"></span></div>
+      <div class="page-heading"><div><div class="eyebrow">YOUR EDGE STARTS WITH VISIBILITY</div><h1>{accountView === 'live' ? 'Live account overview' : data?.mode === 'live' ? 'Paper account overview' : tab === 'overview' ? 'Portfolio overview' : title}</h1><p>{accountView === 'live' ? 'Balances and holdings from your live Alpaca account. Viewing only.' : tab === 'strategy' ? 'Replay the NQ rules, tune parameters, and inspect robustness before paper execution.' : data?.mode === 'live' ? 'Balances and holdings from your paper account. Viewing only.' : tab === 'overview' ? 'Your account, execution, and outcomes. All in one place.' : tab === 'journal' ? 'From the first fill to the final exit. Every trade accounted for.' : tab === 'orders' ? 'Follow every order from intent to its final broker status.' : tab === 'signals' ? 'See what was proposed, what passed, and why.' : 'Hard limits and deliberate controls for your active account.'}</p></div><div class="heading-actions"><button class="button secondary icon-button" aria-label="Refresh dashboard" disabled={refreshing} onclick={refresh}><Icon name="refresh"/></button><button class="button primary" style:display={accountView === 'live' || data?.mode === 'live' || tab === 'strategy' ? 'none' : undefined} disabled={!canOrder || !!pendingOrder} onclick={() => confirm('order')} title={!marketOpen ? 'Paper orders require an open market' : 'Create an explicit paper test signal'}><Icon name="plus" size={18}/>Paper order</button></div></div>
 
       {#if error}<div class="banner error" role="alert"><Icon name="info"/><div><strong>Connection interrupted</strong><p>{error} {data ? `Last updated ${time(data.generatedAt)} CT.` : 'Run npm start to start the local engine.'}</p></div><button class="button subtle" onclick={refresh}>Retry</button></div>{/if}
       {#if accountView === 'paper' && data?.mode === 'paper' && !data.credentialsConfigured}<div class="banner"><Icon name="wallet"/><div><strong>Connect your paper account</strong><p>Add ALPACA_PAPER_KEY and ALPACA_PAPER_SECRET to .env, then run npm start again. No real-money account is needed.</p></div></div>{:else if accountView === 'paper' && data?.mode === 'paper' && !data.connected && !error}<div class="banner error"><Icon name="info"/><div><strong>Broker reconciliation is not current</strong><p>Displayed snapshots may be stale. Order entry is unavailable until the engine reconnects.</p></div></div>{/if}
@@ -168,7 +217,7 @@
       {#if accountView === 'paper' && data?.mode === 'paper' && pendingOrder}<div class="banner"><Icon name="info"/><div><strong>An unconfirmed paper request is saved</strong><p>Review its status before another order. Signal {pendingOrder.body?.id}.</p></div><button class="button subtle" onclick={() => confirm('retry')}>Review request</button></div>{/if}
       {#if notice}<div class="banner" class:error={notice.kind === 'error'} role="status"><Icon name={notice.kind === 'error' ? 'info' : 'check'}/><p>{notice.text}</p><button class="icon-button" aria-label="Dismiss notification" onclick={() => notice = null}><Icon name="close" size={18}/></button></div>{/if}
 
-      {#if accountView === 'live' || data?.mode === 'live'}
+      {#if (accountView === 'live' || data?.mode === 'live') && tab !== 'strategy'}
         {#if data?.mode === 'live' && accountView === 'live' && tab === 'risk'}
           <section class="panel"><div class="panel-heading"><h2>Hard risk limits · live account</h2><button class="button secondary" onclick={editSettings}>Edit settings</button></div>
             <div class="risk-grid">{#each [['MAX_ORDER_VALUE','Maximum order',money(data.risk.MAX_ORDER_VALUE)],['MAX_POSITION_VALUE','Maximum position',money(data.risk.MAX_POSITION_VALUE)],['MAX_PORTFOLIO_EXPOSURE','Portfolio exposure',money(data.risk.MAX_PORTFOLIO_EXPOSURE)],['MAX_DAILY_LOSS','Daily loss limit',money(data.risk.MAX_DAILY_LOSS)],['MAX_TRADES_PER_DAY','Orders per day',data.risk.MAX_TRADES_PER_DAY],['MAX_DATA_AGE_SECONDS','Maximum data age',`${data.risk.MAX_DATA_AGE_SECONDS} seconds`]] as [key, label, value]}<div><span class="risk-label">{label}<HelpTip text={help[key]}/></span><strong>{value}</strong></div>{/each}</div>
@@ -204,9 +253,100 @@
         {/if}
         {/if}
       {:else}
-      {#if !data}<div class="loading-state"><span class="loading-ring"></span><h2>Connecting your workspace</h2><p>Loading account snapshots and execution history…</p></div>
+      {#if !data && tab !== 'strategy'}<div class="loading-state"><span class="loading-ring"></span><h2>Connecting your workspace</h2><p>Loading account snapshots and execution history…</p></div>
       {:else}
-        {#if tab === 'overview' || tab === 'journal'}
+        {#if tab === 'strategy'}
+          {#if backtestError}<div class="banner error" role="alert"><Icon name="info"/><p>{backtestError}</p></div>{/if}
+          {#if !backtestConfig}<div class="loading-state"><span class="loading-ring"></span><h2>Loading strategy lab</h2><p>Checking the local NQ dataset and default parameters…</p></div>
+          {:else}
+            <div class="banner"><Icon name="info"/><div><strong>{backtestConfig.dataset.name}</strong><p>{backtestConfig.dataset.from} through {backtestConfig.dataset.to} · {(backtestConfig.dataset.bytes / 1048576).toFixed(1)} MB · {backtestConfig.dataset.provenance}</p></div><span class="badge green">RESEARCH ONLY</span></div>
+            <section class="panel backtest-history">
+              <div class="panel-heading"><div><h2>Saved test runs</h2><p class="caption mt-1">Every completed replay is stored with its exact inputs and full trade ledger.</p></div><button class="text-button" disabled={backtestHistoryLoading} onclick={loadBacktestHistory}>{backtestHistoryLoading ? 'Loading…' : 'Refresh'}</button></div>
+              {#if backtestRuns.length}
+                <div class="run-strip">
+                  {#each backtestRuns as run}
+                    <button class="run-card" class:selected={selectedBacktest?.id === run.id} onclick={() => openBacktest(run.id)}>
+                      <span><time>{new Date(run.createdAt).toLocaleString()}</time><span class="badge">{run.mode}</span></span>
+                      <strong class:positive={run.result.baseline.totalR >= 0} class:negative={run.result.baseline.totalR < 0}>{run.result.baseline.totalR >= 0 ? '+' : ''}{run.result.baseline.totalR.toFixed(2)}R</strong>
+                      <small>{number(run.result.baseline.trades)} trades · RR {run.result.baseline.rewardRisk.toFixed(2)} · PF {run.result.baseline.profitFactorR.toFixed(2)}</small>
+                    </button>
+                  {/each}
+                </div>
+              {:else}<p class="caption mt-4">Your first completed replay will appear here.</p>{/if}
+            </section>
+            <div class="strategy-layout">
+              <form class="panel strategy-form" onsubmit={event => { event.preventDefault(); runBacktest(); }}>
+                <div class="panel-heading"><div><h2>NQ five-minute breakout</h2><p class="caption mt-1">Defaults reproduce the supplied strategy. Changes apply to this replay only.</p></div><button type="button" class="text-button" onclick={resetBacktest}>Reset defaults</button></div>
+                <h3>Signal filters</h3>
+                <div class="strategy-grid">
+                  <div class="strategy-field"><div class="field-title"><label for="strategy-ma-period">Moving average period</label><HelpTip text={help.strategyMaPeriod}/></div><input id="strategy-ma-period" type="number" min="1" max="200" step="1" bind:value={backtestForm.maPeriod}/></div>
+                  <div class="strategy-field"><div class="field-title"><label for="strategy-breakout-lookback">Breakout lookback</label><HelpTip text={help.strategyBreakoutLookback}/></div><input id="strategy-breakout-lookback" type="number" min="1" max="200" step="1" bind:value={backtestForm.breakoutLookback}/></div>
+                  <div class="strategy-field"><div class="field-title"><label for="strategy-efficiency-period">Efficiency period</label><HelpTip text={help.strategyEfficiencyPeriod}/></div><input id="strategy-efficiency-period" type="number" min="1" max="200" step="1" bind:value={backtestForm.efficiencyPeriod}/></div>
+                  <div class="strategy-field"><div class="field-title"><label for="strategy-efficiency-threshold">Efficiency threshold</label><HelpTip text={help.strategyEfficiencyThreshold}/></div><input id="strategy-efficiency-threshold" type="number" min="0" max="1" step="0.01" bind:value={backtestForm.efficiencyThreshold}/></div>
+                </div>
+                <h3 class="mt-5">Noise band</h3>
+                <div class="strategy-grid">
+                  <label>Prior sessions<input type="number" min="1" max="100" step="1" bind:value={backtestForm.noiseSessions}/></label>
+                  <label>Band multiplier<input type="number" min="0" max="10" step="0.1" bind:value={backtestForm.noiseMultiplier}/></label>
+                  <label>Gap anchoring<select bind:value={backtestForm.noiseAnchor}><option value="gap">Session open + prior close</option><option value="open">Session open only</option></select></label>
+                  <label>ATR period<input type="number" min="1" max="200" step="1" bind:value={backtestForm.atrPeriod}/></label>
+                </div>
+                <h3 class="mt-5">Stops and execution</h3>
+                <div class="strategy-grid">
+                  <label>Initial stop · ATR<input type="number" min="0.1" max="20" step="0.1" bind:value={backtestForm.initialStopAtr}/></label>
+                  <label>Trailing stop · ATR<input type="number" min="0" max="30" step="0.1" bind:value={backtestForm.trailingStopAtr}/></label>
+                  <label>Entry start<input type="time" step="300" bind:value={backtestForm.entryStart}/></label>
+                  <label>Entry end<input type="time" step="300" bind:value={backtestForm.entryEnd}/></label>
+                  <label>Forced exit<input type="time" step="300" bind:value={backtestForm.forceExit}/></label>
+                  <label>Slippage · ticks<input type="number" min="0" max="100" step="0.25" bind:value={backtestForm.slippageTicks}/></label>
+                  <label>Fee per side · USD<input type="number" min="0" max="1000" step="0.01" bind:value={backtestForm.feePerSide}/></label>
+                  <label>Point value · USD<input type="number" min="0.000001" max="10000" step="0.01" bind:value={backtestForm.pointValue}/></label>
+                  <label>Tick size<input type="number" min="0.000001" max="100" step="0.01" bind:value={backtestForm.tickSize}/></label>
+                </div>
+                <h3 class="mt-5">Test range</h3>
+                <div class="strategy-grid">
+                  <label>From<input type="date" bind:value={backtestForm.from}/></label>
+                  <label>Through<input type="date" bind:value={backtestForm.to}/></label>
+                </div>
+                <label class="check-option mt-5"><input type="checkbox" bind:checked={backtestChecks}/><span><strong>Run robustness tests</strong><small>Includes 100 random-direction runs and the 80-combination parameter grid.</small></span></label>
+                <button class="button primary full mt-5" type="submit" disabled={backtestRunning}>{backtestRunning ? 'Running historical replay…' : 'Run backtest'}</button>
+              </form>
+              <div class="strategy-results">
+                {#if backtestRunning}<section class="panel loading-panel"><span class="loading-ring"></span><h2>Replaying NQ history</h2><p class="caption mt-2">The first run loads the local minute dataset. Later runs use the cached copy.</p></section>
+                {:else if !backtestResult}<section class="panel empty-state strategy-empty"><div class="empty-icon"><Icon name="trend" size={28}/></div><h3>Ready for a historical replay</h3><p>Run the defaults first, then change one parameter family at a time so comparisons remain interpretable.</p></section>
+                {:else}
+                  <div class="strategy-summary">
+                    <section class="metric"><div class="metric-label">Total return</div><div class="metric-value positive">{backtestResult.baseline.totalR >= 0 ? '+' : ''}{backtestResult.baseline.totalR.toFixed(2)}R</div><div class="metric-foot">{number(backtestResult.baseline.trades)} trades</div></section>
+                    <section class="metric"><div class="metric-label">Reward / risk</div><div class="metric-value">{backtestResult.baseline.rewardRisk.toFixed(2)}</div><div class="metric-foot">Average winning R ÷ losing R</div></section>
+                    <section class="metric"><div class="metric-label">Profit factor</div><div class="metric-value">{backtestResult.baseline.profitFactorR.toFixed(2)}</div><div class="metric-foot">Gross winning R ÷ losing R</div></section>
+                    <section class="metric"><div class="metric-label">Maximum drawdown</div><div class="metric-value">{backtestResult.baseline.maxDrawdownR.toFixed(2)}R</div><div class="metric-foot">Longest loss streak · {backtestResult.baseline.longestLossStreak}</div></section>
+                  </div>
+                  <section class="panel mt-4"><div class="panel-heading"><div><h2>Replay details</h2><p class="caption mt-1">{backtestResult.dataset.first} through {backtestResult.dataset.last} · {number(backtestResult.dataset.sessions)} complete sessions</p></div><span class="badge green">{backtestResult.elapsedMs.toFixed(0)} MS</span></div>
+                    <div class="result-grid">{#each [['Win rate',`${(backtestResult.baseline.winRate * 100).toFixed(2)}%`],['Expectancy',`${backtestResult.baseline.expectancyR >= 0 ? '+' : ''}${backtestResult.baseline.expectancyR.toFixed(3)}R`],['Median trade',`${backtestResult.baseline.medianR.toFixed(3)}R`],['Without best 5%',`${backtestResult.baseline.excludingBest5pctR.toFixed(2)}R`],['Net modeled P&L',money(backtestResult.baseline.net)],['Days between highs',number(backtestResult.baseline.daysBetweenHighsOrLastTrade)]] as [label,value]}<div><span>{label}</span><strong>{value}</strong></div>{/each}</div>
+                  </section>
+                  <section class="panel mt-4"><div class="panel-heading"><h2>Yearly R</h2><span class="badge">ONE NQ CONTRACT</span></div><div class="year-grid">{#each Object.entries(backtestResult.baseline.yearly) as [year,r]}<div><span>{year}</span><strong class:positive={r >= 0} class:negative={r < 0}>{r >= 0 ? '+' : ''}{r.toFixed(2)}R</strong></div>{/each}</div></section>
+                  <section class="panel mt-4"><h2>Exit and cost checks</h2><div class="comparison-grid mt-4"><div><span>Default trailing exit</span><strong>{backtestResult.baseline.totalR.toFixed(2)}R</strong></div><div><span>Initial stop + 15:55 exit</span><strong>{backtestResult.fixedStop.totalR.toFixed(2)}R</strong></div><div><span>One-point slippage</span><strong>{backtestResult.pointSlippage.totalR.toFixed(2)}R</strong></div></div></section>
+                  {#if backtestResult.checks}<section class="panel mt-4"><div class="panel-heading"><h2>Robustness</h2><span class="badge green">{backtestResult.checks.profitable} / 80 PROFITABLE</span></div><div class="result-grid"><div><span>Worst parameter result</span><strong>{backtestResult.checks.worstR.toFixed(2)}R</strong></div><div><span>Random median</span><strong>{backtestResult.checks.randomMedianR.toFixed(2)}R</strong></div><div><span>Best random run</span><strong>{backtestResult.checks.randomBestR.toFixed(2)}R</strong></div><div><span>Strategy minus best random</span><strong>{(backtestResult.baseline.totalR - backtestResult.checks.randomBestR).toFixed(2)}R</strong></div></div></section>{/if}
+                  {#if selectedBacktest}
+                    <section class="panel mt-4 run-detail">
+                      <div class="panel-heading"><div><h2>Saved run details</h2><p class="caption mt-1">{new Date(selectedBacktest.createdAt).toLocaleString()} · {selectedBacktest.strategyId} v{selectedBacktest.strategyVersion}</p></div><span class="badge green">SAVED</span></div>
+                      <h3>Exact parameters</h3>
+                      <div class="parameter-grid mt-3">{#each Object.entries(selectedBacktest.parameters) as [key,value]}<div><span>{key}</span><strong>{value}</strong></div>{/each}</div>
+                      <h3 class="mt-5">Dataset identity</h3>
+                      <div class="dataset-detail mt-3"><div><span>File</span><strong>{selectedBacktest.dataset.file}</strong></div><div><span>Coverage</span><strong>{selectedBacktest.dataset.first} – {selectedBacktest.dataset.last}</strong></div><div><span>Rows / sessions</span><strong>{number(selectedBacktest.dataset.rows)} / {number(selectedBacktest.dataset.sessions)}</strong></div><div class="wide"><span>SHA-256</span><code>{selectedBacktest.dataset.sha256}</code></div></div>
+                      {#if backtestResult.trades}
+                        <h3 class="mt-5">Complete trade ledger</h3>
+                        <p class="caption mt-1">{number(backtestResult.trades.length)} fills. Entry and exit times are New York time.</p>
+                        <div class="table-wrap trade-ledger mt-3"><table><thead><tr><th>Date</th><th>Side</th><th>Entry</th><th>Exit</th><th>Entry price</th><th>Exit price</th><th>Risk</th><th>Net</th><th>R</th><th>Reason</th></tr></thead><tbody>{#each backtestResult.trades as trade}<tr><td>{trade.date}</td><td><span class="badge" class:green={trade.side > 0} class:red={trade.side < 0}>{trade.side > 0 ? 'LONG' : 'SHORT'}</span></td><td>{clockMinute(trade.minute)}</td><td>{clockMinute(trade.exitMinute)}</td><td>{trade.entry.toFixed(2)}</td><td>{trade.fill.toFixed(2)}</td><td>{trade.risk.toFixed(2)}</td><td class={tone(trade.net)}>{signedMoney(trade.net)}</td><td class:positive={trade.r >= 0} class:negative={trade.r < 0}>{trade.r >= 0 ? '+' : ''}{trade.r.toFixed(3)}R</td><td>{human(trade.reason)}</td></tr>{/each}</tbody></table></div>
+                      {:else}<button class="button secondary mt-5" onclick={() => openBacktest(selectedBacktest.id)}>Load complete trade ledger</button>{/if}
+                    </section>
+                  {/if}
+                  <div class="banner mt-4"><Icon name="shield"/><p>Historical simulation using one-minute OHLC bars. Results include modeled slippage and fees and do not represent executable live fills.</p></div>
+                {/if}
+              </div>
+            </div>
+          {/if}
+        {:else if tab === 'overview' || tab === 'journal'}
           <div class="summary-grid">
             <section class="metric"><div class="metric-label">{tab === 'journal' ? 'Realized P&L' : 'Account equity'}<span class="metric-label-end"><Icon name={tab === 'journal' ? 'trend' : 'wallet'} size={18}/><HelpTip text={tab === 'journal' ? help.realizedPnl : help.equity} align="right"/></span></div><div class="metric-value" class:positive={tab === 'journal' && Number(stats?.realizedPnl) > 0} class:negative={tab === 'journal' && Number(stats?.realizedPnl) < 0}>{tab === 'journal' ? money(stats?.realizedPnl) : money(data.account?.equity)}</div><div class="metric-foot">{#if tab === 'overview'}<span class={tone(equityChange)}>{signedMoney(equityChange)}</span><span>vs previous close</span>{:else}<span>FIFO matched exits · before fees</span>{/if}</div></section>
             <section class="metric"><div class="metric-label">{tab === 'journal' ? 'Completed trades' : 'Realized P&L'}<span class="metric-label-end"><Icon name="journal" size={18}/><HelpTip text={tab === 'journal' ? help.completedTrades : help.realizedPnl} align="right"/></span></div><div class="metric-value">{tab === 'journal' ? number(stats?.completed) : money(stats?.realizedPnl)}</div><div class="metric-foot">{tab === 'journal' ? `${stats?.wins ?? 0} wins · ${stats?.losses ?? 0} losses · ${stats?.breakeven ?? 0} flat` : 'All recorded matched exits · before fees'}</div></section>

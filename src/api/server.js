@@ -8,7 +8,13 @@ import { randomUUID } from 'node:crypto';
 import Decimal from 'decimal.js';
 import { chicagoTime } from '../time.js';
 import { descriptor } from '../strategy/controlled.js';
+import { backtestDescriptor, createBacktestService } from '../strategy/backtest-service.js';
 function fail(message, status = 400) { const e = new Error(message); e.statusCode = status; throw e; }
+function backtestRecord(row) {
+  return { id: row.id, mode: row.mode, strategyId: row.strategy_id, strategyVersion: row.strategy_version,
+    dataset: row.dataset, parameters: row.parameters, result: row.result,
+    checksRequested: row.checks_requested, createdAt: row.created_at };
+}
 async function jsonBody(req) {
   if (req.headers['content-type']?.split(';')[0] !== 'application/json') fail('Content-Type must be application/json', 415);
   let body = ''; let bytes = 0;
@@ -19,7 +25,8 @@ async function jsonBody(req) {
   }
   try { return JSON.parse(body || '{}'); } catch { fail('Invalid JSON'); }
 }
-export function createServer({ engine, store, broker, liveView = null, paperView = null, onRestart = () => {}, config, streams, logger }) {
+export function createServer({ engine, store, broker, liveView = null, paperView = null, onRestart = () => {}, config, streams, logger,
+  backtest = createBacktestService() }) {
   const dashboard = createDashboard({ engine, store, broker, config, streams });
   const server = http.createServer(async (req, res) => {
     const requestId = randomUUID();
@@ -38,7 +45,20 @@ export function createServer({ engine, store, broker, liveView = null, paperView
       if (req.method === 'GET') {
         if (path === '/health') return reply(200, { status: 'alive' });
         if (path === '/openapi.json') return reply(200, openapi());
+        if (path === '/strategy/backtest/config') return reply(200, { backtest: await backtest.config() });
         const result = await engine.run(async () => {
+          if (path === '/strategy/backtests') {
+            const limit = Number(url.searchParams.get('limit') ?? 50); const offset = Number(url.searchParams.get('offset') ?? 0);
+            if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 || !Number.isSafeInteger(offset) || offset < 0) fail('Invalid pagination');
+            return { runs: (await store.backtests(limit, offset)).map(backtestRecord), limit, offset };
+          }
+          if (path.startsWith('/strategy/backtests/')) {
+            const id = path.split('/').at(-1);
+            if (!/^[0-9a-f-]{36}$/i.test(id)) fail('Invalid backtest ID');
+            const run = await store.backtest(id);
+            if (!run) fail('Backtest not found', 404);
+            return { run: backtestRecord(run) };
+          }
           if (path === '/settings') { const state = await store.state(); return { active: editableValues(config), saved: state.settings ?? {}, pendingRestart: Boolean(state.settingsPending), editableKeys: EDITABLE_KEYS, note: 'Changes apply after npm start. Credentials stay in .env; use the account switch for the active mode.' }; }
           if (path === '/paper/overview') return paperView ? { view: 'paper', snapshot: await paperView.snapshot() } : { view: 'paper', configured: false, snapshot: null };
           if (path === '/live/overview') return liveView ? { view: 'live', tradingEnabled: false, snapshot: await liveView.snapshot() } : { view: 'live', tradingEnabled: false, configured: false, snapshot: null };
@@ -106,9 +126,17 @@ export function createServer({ engine, store, broker, liveView = null, paperView
       if (req.headers['x-local-action'] !== 'confirm') fail('Sensitive operations require X-Local-Action: confirm', 403);
       const body = await jsonBody(req);
       if (!body || Array.isArray(body) || typeof body !== 'object') fail('JSON object required');
-      if (config.mode !== 'paper' && !['/trading/stop', '/trading/kill-switch', '/trading/environment'].includes(path)) fail('Live operations unavailable in Phase 1', 403);
+      if (config.mode !== 'paper' && !['/trading/stop', '/trading/kill-switch', '/trading/environment', '/strategy/backtest'].includes(path)) fail('Live operations unavailable in Phase 1', 403);
       let data;
-      if (path === '/trading/environment') {
+      if (path === '/strategy/backtest') {
+        const report = await backtest.run(body);
+        const saved = await engine.run(() => store.saveBacktest({ strategyId: backtestDescriptor.id,
+          strategyVersion: backtestDescriptor.version, dataset: report.dataset, parameters: report.values,
+          result: report, checksRequested: body.checks }));
+        const result = { ...saved.result }; delete result.trades;
+        data = backtestRecord({ ...saved, result });
+      }
+      else if (path === '/trading/environment') {
         if (!['paper', 'live'].includes(body.mode)) fail('Choose paper or live');
         if (body.mode === config.mode) data = { activeMode: config.mode, restartRequired: false };
         else {
@@ -155,10 +183,10 @@ export function createServer({ engine, store, broker, liveView = null, paperView
   return server;
 }
 export function openapi() {
-  const reads = ['/settings', '/paper/overview', '/live/overview', '/dashboard', '/journal', '/health', '/ready', '/status', '/account', '/positions', '/orders', '/trades', '/signals', '/strategies',
+  const reads = ['/settings', '/strategy/backtest/config', '/strategy/backtests', '/strategy/backtests/{id}', '/paper/overview', '/live/overview', '/dashboard', '/journal', '/health', '/ready', '/status', '/account', '/positions', '/orders', '/trades', '/signals', '/strategies',
     '/performance', '/risk/status', '/clock', '/calendar', '/market/latest', '/market/bars', '/broker/orders',
     '/audit/decisions', '/audit/risk', '/audit/order-events', '/audit/events', '/audit/snapshots', '/audit/sessions'];
-  const writes = ['/trading/environment', '/settings', '/trading/start', '/trading/stop', '/trading/kill-switch', '/test/signals', '/positions/close', '/orders/cancel', '/reconcile'];
+  const writes = ['/strategy/backtest', '/trading/environment', '/settings', '/trading/start', '/trading/stop', '/trading/kill-switch', '/test/signals', '/positions/close', '/orders/cancel', '/reconcile'];
   return { openapi: '3.1.0', info: { title: 'Local paper trading management API', version: '0.1.0' },
     servers: [{ url: 'http://127.0.0.1:3000' }],
     paths: Object.fromEntries([...reads.map(p => [p, { get: { responses: { 200: { description: 'Operational response including active mode' }, 503: { description: 'Dependency unavailable' } } } }]),
