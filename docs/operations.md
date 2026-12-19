@@ -54,6 +54,8 @@ A process stops if its dedicated DB connection is lost; the session lock release
 
 ## Common problems
 
+The Overview page's **Operations attention** panel reads the current reconciliation state, local order intents, broker-position snapshot, clock, stream subscriptions and runner evaluations every 15 seconds. Critical items include stale reconciliation, unknown submissions, position-ownership discrepancies and a runner position held past its forced-exit time. Warning items include aged working orders, stream disconnections during open hours, stale runner bars and recent evaluation errors. It links to the relevant dashboard section; investigate and use the existing explicit controls for any action. A clear panel is a current diagnostic, not a guarantee that the next order will fill or pass risk checks.
+
 | Symptom | Action |
 | --- | --- |
 | `/health` 200, `/ready` 503, `credentials_missing` | Populate paper credentials and recreate the engine container |

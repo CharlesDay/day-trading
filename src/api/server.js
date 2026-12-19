@@ -15,7 +15,9 @@ import { createNewsService } from '../news/service.js';
 import { createNewsIntelligence } from '../news/intelligence.js';
 import { createPaperAcceptance } from '../acceptance/paper.js';
 import { createRunnerReplayService, runnerReplayDescriptor } from '../strategy/runner-replay-service.js';
+import { createRunnerSweepService, runnerSweepDescriptor } from '../strategy/runner-sweep.js';
 import { buildPaperReadiness } from '../operations/paper-readiness.js';
+import { buildOperationalAlerts } from '../operations/alerts.js';
 import { createSiteAssistant } from '../assistant/chat.js';
 import { createChatGptAuth } from '../assistant/chatgpt-auth.js';
 function fail(message, status = 400) { const e = new Error(message); e.statusCode = status; throw e; }
@@ -42,11 +44,12 @@ async function jsonBody(req) {
   try { return JSON.parse(body || '{}'); } catch { fail('Invalid JSON'); }
 }
 export function createServer({ engine, store, broker, liveView = null, paperView = null, onRestart = () => {}, config, streams, logger,
-  backtest = createBacktestService(), equityBacktest = null, equitySweep = null, runner = null, runnerReplay = null,
+  backtest = createBacktestService(), equityBacktest = null, equitySweep = null, runner = null, runnerReplay = null, runnerSweep = null,
   assistant = null, chatgptAuth = null, autoObserveNews = false }) {
   const equityResearch = equityBacktest ?? createEquityBacktestService({ broker });
   const sweepResearch = equitySweep ?? createEquitySweepService({ broker });
   const runnerResearch = runnerReplay ?? createRunnerReplayService({ broker, feed: config.feed });
+  const runnerSearch = runnerSweep ?? createRunnerSweepService({ broker, feed: config.feed });
   const news = createNewsService({ broker, logger });
   news.start();
   const acceptance = createPaperAcceptance({ engine, store, broker, config });
@@ -90,6 +93,10 @@ export function createServer({ engine, store, broker, liveView = null, paperView
           if (!runner) fail('Parameter runner is unavailable', 503);
           return reply(200, { replay: runnerResearch.config(await engine.run(() => runner.row())) });
         }
+        if (path === '/strategy/runner/sweep/config') {
+          if (!runner) fail('Parameter runner is unavailable', 503);
+          return reply(200, { sweep: runnerSearch.config(await engine.run(() => runner.row())) });
+        }
         if (path === '/news' || path === '/news/movers' || path === '/news/watchlist') {
           if (!config.key) fail('Connect an Alpaca account to load market news', 503);
         }
@@ -125,7 +132,37 @@ export function createServer({ engine, store, broker, liveView = null, paperView
             reconciled: engine.reconciled, lastReconciledAt: engine.lastReconciledAt,
             clock, streams: streams.status() }) });
         }
+        if (path === '/operations/alerts') {
+          const alerts = await engine.run(async () => {
+            const [orders, positions, runnerStatus] = await Promise.all([
+              store.localOrders(), store.latestSnapshot('positions'),
+              runner ? runner.status() : Promise.resolve(null),
+            ]);
+            const unresolved = orders.filter(order => ['unknown', 'submitting'].includes(order.status));
+            let clock = null;
+            if (config.key) { try { clock = await broker.clock(); } catch { /* Stale reconciliation remains visible. */ } }
+            const ownedQuantity = config.mode === 'paper' && runnerStatus?.values?.symbol && runner?.ownedQuantity ?
+              await runner.ownedQuantity(runnerStatus.values.symbol) : null;
+            return buildOperationalAlerts({ mode: config.mode, reconciled: engine.reconciled,
+              lastReconciledAt: engine.lastReconciledAt, reconcileIntervalMs: config.reconcileIntervalMs,
+              streams: streams.status(), clock, runner: runnerStatus, unresolved, orders,
+              positions: positions?.data ?? [], ownedQuantity });
+          });
+          return reply(200, { operations: alerts });
+        }
         const result = await engine.run(async () => {
+          if (path === '/strategy/runner/sweeps') {
+            const limit = Number(url.searchParams.get('limit') ?? 20);
+            if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) fail('Invalid pagination');
+            return { runs: (await store.backtests(limit, 0, runnerSweepDescriptor.id)).map(backtestRecord) };
+          }
+          if (path.startsWith('/strategy/runner/sweeps/')) {
+            const id = path.split('/').at(-1);
+            if (!/^[0-9a-f-]{36}$/i.test(id)) fail('Invalid search ID');
+            const run = await store.backtest(id);
+            if (!run || run.strategy_id !== runnerSweepDescriptor.id) fail('Runner search not found', 404);
+            return { run: backtestRecord(run) };
+          }
           if (path === '/strategy/runner/replays') {
             const limit = Number(url.searchParams.get('limit') ?? 20);
             if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) fail('Invalid pagination');
@@ -241,7 +278,7 @@ export function createServer({ engine, store, broker, liveView = null, paperView
       if (req.headers['x-local-action'] !== 'confirm') fail('Sensitive operations require X-Local-Action: confirm', 403);
       const body = await jsonBody(req);
       if (!body || Array.isArray(body) || typeof body !== 'object') fail('JSON object required');
-      if (config.mode !== 'paper' && !['/trading/stop', '/trading/kill-switch', '/trading/environment', '/strategy/backtest', '/strategy/runner/replay', '/strategy/equity/backtest', '/strategy/equity/sweep', '/news/assessments', '/assistant/chat', '/assistant/chatgpt/connect', '/assistant/chatgpt/disconnect', '/assistant/provider'].includes(path) &&
+      if (config.mode !== 'paper' && !['/trading/stop', '/trading/kill-switch', '/trading/environment', '/strategy/backtest', '/strategy/runner/replay', '/strategy/runner/sweep', '/strategy/equity/backtest', '/strategy/equity/sweep', '/news/assessments', '/assistant/chat', '/assistant/chatgpt/connect', '/assistant/chatgpt/disconnect', '/assistant/provider'].includes(path) &&
         !/^\/news\/assessments\/[0-9a-f-]{36}\/analyze$/i.test(path)) fail('Live operations unavailable in Phase 1', 403);
       let data;
       if (path === '/paper/acceptance/record') data = await acceptance.record(body);
@@ -273,6 +310,15 @@ export function createServer({ engine, store, broker, liveView = null, paperView
         const report = await runnerResearch.run(body, current);
         const saved = await engine.run(() => store.saveBacktest({ strategyId: runnerReplayDescriptor.id,
           strategyVersion: runnerReplayDescriptor.version, dataset: report.dataset, parameters: report.parameters,
+          result: report.result, checksRequested: false }));
+        data = backtestRecord(saved);
+      }
+      else if (path === '/strategy/runner/sweep') {
+        if (!runner) fail('Parameter runner is unavailable', 503);
+        const current = await engine.run(() => runner.row());
+        const report = await runnerSearch.run(body, current);
+        const saved = await engine.run(() => store.saveBacktest({ strategyId: runnerSweepDescriptor.id,
+          strategyVersion: runnerSweepDescriptor.version, dataset: report.dataset, parameters: report.parameters,
           result: report.result, checksRequested: false }));
         data = backtestRecord(saved);
       }
@@ -346,10 +392,10 @@ export function createServer({ engine, store, broker, liveView = null, paperView
   return server;
 }
 export function openapi() {
-  const reads = ['/settings', '/strategy/runner', '/strategy/runner/replay/config', '/strategy/runner/replays', '/strategy/runner/replays/{id}', '/strategy/backtest/config', '/strategy/backtests', '/strategy/backtests/{id}', '/strategy/equity/config', '/strategy/equity/backtests', '/strategy/equity/backtests/{id}', '/strategy/equity/sweep/config', '/strategy/equity/sweeps', '/strategy/equity/sweeps/{id}', '/news', '/news/movers', '/news/watchlist', '/news/assessments', '/assistant/status', '/paper/acceptance', '/paper/acceptance/preflight', '/paper/readiness', '/paper/overview', '/live/overview', '/dashboard', '/journal', '/health', '/ready', '/status', '/account', '/positions', '/orders', '/trades', '/signals', '/strategies',
+  const reads = ['/settings', '/strategy/runner', '/strategy/runner/replay/config', '/strategy/runner/replays', '/strategy/runner/replays/{id}', '/strategy/runner/sweep/config', '/strategy/runner/sweeps', '/strategy/runner/sweeps/{id}', '/strategy/backtest/config', '/strategy/backtests', '/strategy/backtests/{id}', '/strategy/equity/config', '/strategy/equity/backtests', '/strategy/equity/backtests/{id}', '/strategy/equity/sweep/config', '/strategy/equity/sweeps', '/strategy/equity/sweeps/{id}', '/news', '/news/movers', '/news/watchlist', '/news/assessments', '/assistant/status', '/paper/acceptance', '/paper/acceptance/preflight', '/paper/readiness', '/operations/alerts', '/paper/overview', '/live/overview', '/dashboard', '/journal', '/health', '/ready', '/status', '/account', '/positions', '/orders', '/trades', '/signals', '/strategies',
     '/performance', '/risk/status', '/clock', '/calendar', '/market/latest', '/market/bars', '/broker/orders',
     '/audit/decisions', '/audit/risk', '/audit/order-events', '/audit/events', '/audit/snapshots', '/audit/sessions'];
-  const writes = ['/strategy/runner', '/strategy/runner/replay', '/strategy/backtest', '/strategy/equity/backtest', '/strategy/equity/sweep', '/news/assessments', '/news/assessments/{id}/analyze', '/news/assessments/{id}/review', '/news/assessments/{id}/submit', '/news/assessments/{id}/close', '/assistant/chat', '/assistant/chatgpt/connect', '/assistant/chatgpt/disconnect', '/assistant/provider', '/orders/preview', '/paper/acceptance/record', '/trading/environment', '/settings', '/trading/start', '/trading/stop', '/trading/kill-switch', '/test/signals', '/positions/close', '/orders/cancel', '/reconcile'];
+  const writes = ['/strategy/runner', '/strategy/runner/replay', '/strategy/runner/sweep', '/strategy/backtest', '/strategy/equity/backtest', '/strategy/equity/sweep', '/news/assessments', '/news/assessments/{id}/analyze', '/news/assessments/{id}/review', '/news/assessments/{id}/submit', '/news/assessments/{id}/close', '/assistant/chat', '/assistant/chatgpt/connect', '/assistant/chatgpt/disconnect', '/assistant/provider', '/orders/preview', '/paper/acceptance/record', '/trading/environment', '/settings', '/trading/start', '/trading/stop', '/trading/kill-switch', '/test/signals', '/positions/close', '/orders/cancel', '/reconcile'];
   return { openapi: '3.1.0', info: { title: 'Local paper trading management API', version: '0.1.0' },
     servers: [{ url: 'http://127.0.0.1:3000' }],
     paths: Object.fromEntries([...reads.map(p => [p, { get: { responses: { 200: { description: 'Operational response including active mode' }, 503: { description: 'Dependency unavailable' } } } }]),

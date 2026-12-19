@@ -119,6 +119,41 @@ test('runner replay saves research without invoking broker order submission', as
   assert.equal(detail.run.result.trades[0].pnl, 2);
   assert.equal(f.broker.submissions, 0);
 });
+test('runner parameter search saves the separate train/holdout report without orders', async t => {
+  const runner = { row: async () => ({ version: 9, values: { symbol: 'SPY', shortWindow: 6, longWindow: 18 } }) };
+  const runnerSweep = { config: row => ({ runnerVersion: row.version, grid: { combinations: 49 } }),
+    run: async (body, row) => ({ dataset: { symbol: row.values.symbol, sha256: 'hash' },
+      parameters: { ...body, runner: row.values, runnerVersion: row.version },
+      result: { grid: { candidates: 49, eligible: 8 }, leader: { shortWindow: 5, longWindow: 21 },
+        candidates: [], trades: [{ pnl: 1 }], curve: [] } }) };
+  const f = await api(t, { runner, runnerSweep });
+  let saved;
+  f.store.saveBacktest = async run => { saved = { id: '00000000-0000-4000-8000-000000000043',
+    strategy_id: run.strategyId, strategy_version: run.strategyVersion,
+    dataset: run.dataset, parameters: run.parameters, result: run.result, checks_requested: false }; return saved; };
+  f.store.backtests = async () => [{ ...saved, result: { ...saved.result, trades: undefined, curve: undefined } }];
+  f.store.backtest = async () => saved;
+  const config = await (await fetch(`${f.url}/api/strategy/runner/sweep/config`)).json();
+  assert.equal(config.sweep.grid.combinations, 49);
+  const response = await fetch(`${f.url}/api/strategy/runner/sweep`, { method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Local-Action': 'confirm' },
+    body: JSON.stringify({ from: '2026-11-30', to: '2026-12-14' }) });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).result.result.leader.longWindow, 21);
+  assert.equal((await fetch(`${f.url}/api/strategy/runner/sweeps`)).status, 200);
+  assert.equal((await fetch(`${f.url}/api/strategy/runner/sweeps/${saved.id}`)).status, 200);
+  assert.equal(f.broker.submissions, 0);
+});
+
+test('operations alert endpoint reads current state and never submits an order', async t => {
+  const f = await api(t);
+  await f.engine.initialize();
+  const response = await fetch(`${f.url}/api/operations/alerts`);
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.operations.status, 'clear');
+  assert.equal(f.broker.submissions, 0);
+});
 
 test('chat status and read-only chat endpoint do not submit broker orders', async t => {
   const f = await api(t, { assistant: {

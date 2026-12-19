@@ -8,9 +8,11 @@
   import NewsPage from '../lib/NewsPage.svelte';
   import ParameterRunner from '../lib/ParameterRunner.svelte';
   import RunnerReplay from '../lib/RunnerReplay.svelte';
+  import RunnerSweep from '../lib/RunnerSweep.svelte';
   import ChatBubble from '../lib/ChatBubble.svelte';
   import AllocationPanel from '../lib/AllocationPanel.svelte';
   import PaperReadiness from '../lib/PaperReadiness.svelte';
+  import OperationalAlerts from '../lib/OperationalAlerts.svelte';
   import PaperAcceptanceWizard from '../lib/PaperAcceptanceWizard.svelte';
   import { fixedRiskProjection } from '../lib/r-projection.js';
   import { money, signedMoney, number, time, shortTime, human, tone, terminal, orderData } from '../lib/format.js';
@@ -307,6 +309,7 @@
         {#if tab === 'runner'}
           <ParameterRunner/>
           <RunnerReplay/>
+          <RunnerSweep/>
         {:else if tab === 'news'}
           <NewsPage/>
         {:else if tab === 'strategy'}
@@ -430,6 +433,7 @@
         {/if}
 
         {#if tab === 'overview'}
+          <OperationalAlerts/>
           <PaperReadiness/>
           <PaperAcceptanceWizard/>
           <div class="overview-grid">
