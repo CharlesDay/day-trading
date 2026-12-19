@@ -6,7 +6,7 @@ export class Engine {
   #tail = Promise.resolve();
   constructor({ broker, store, config, logger = console }) {
     this.broker = assertBroker(broker); this.store = store; this.config = config; this.logger = logger;
-    this.strategy = new ControlledStrategy(); this.reconciled = false; this.lastReconciledAt = null;
+    this.strategy = new ControlledStrategy(); this.reconciled = false; this.lastReconciledAt = null; this.haltGeneration = 0;
   }
   // One queue also serializes controls, reconciliation and audit reads on the dedicated DB session.
   run(fn) { const result = this.#tail.then(fn); this.#tail = result.catch(() => {}); return result; }
@@ -123,17 +123,19 @@ export class Engine {
     }
   }
   control(action, value) {
-    if (action === 'stop' || (action === 'kill-switch' && value)) this.entryHalt = true;
+    if (action === 'stop' || (action === 'kill-switch' && value)) { this.entryHalt = true; this.haltGeneration++; }
+    const generation = this.haltGeneration;
     return this.run(async () => {
       if (action === 'start') {
         if (this.config.mode !== 'paper') throw new Error('Live start is unavailable in Phase 1');
         await this.reconcile();
         if ((await this.store.unresolved()).length) throw new Error('Unknown submissions require operator resolution');
         if ((await this.store.state()).killSwitch) throw new Error('Clear the kill switch explicitly before starting');
+        if (generation !== this.haltGeneration) throw new Error('Stop requested while starting');
       }
       const patch = action === 'kill-switch' ? { killSwitch: value, ...(value ? { enabled: false } : {}) } : { enabled: action === 'start' };
       const state = await this.store.setState(patch);
-      if (action === 'start') this.entryHalt = false;
+      if (action === 'start' && generation === this.haltGeneration) this.entryHalt = false;
       await this.store.event('control', { action, ...patch });
       return state;
     });

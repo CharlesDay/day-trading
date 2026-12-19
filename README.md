@@ -1,0 +1,81 @@
+# Nasdaq paper trading platform
+
+A single-repository JavaScript/Node.js modular monolith for Phase 1: controlled, auditable Alpaca paper trading. PostgreSQL is the only supporting service. No production strategy, AI, backtesting, cloud infrastructure, authentication, or frontend is included. SvelteKit is the intended UI framework when a UI phase is authorized.
+
+**Implementation is available; Phase 1 brokerage acceptance is still pending real paper credentials and a market-hours round trip. Live order controls are deliberately unavailable.**
+
+## Start locally
+
+Prerequisites: Docker Desktop with Compose; Node.js 24 for host-side development/tests.
+
+```sh
+cd /Users/user/projects/day-trading
+cp .env.example .env
+# Add ALPACA_PAPER_KEY and ALPACA_PAPER_SECRET to .env (never commit it).
+docker compose up --build
+```
+
+The management API is at `http://127.0.0.1:3000`. PostgreSQL is published only to localhost on port 5432. Use `APP_PORT` and `POSTGRES_PORT` environment variables to change host mappings. Container application port remains 3000. If developing on the host with another database port, update `DATABASE_URL` accordingly.
+
+With blank credentials the application starts in an explicit degraded state: `/health` is 200, `/ready` is 503, trading stays stopped, and no brokerage connections are made. With valid credentials it reconciles and connects streams, but **still starts stopped**. Migrations run automatically while holding the executor lock.
+
+Get paper keys from Alpaca's Trading Dashboard in **Paper Trading** mode. Set only `ALPACA_PAPER_KEY` and `ALPACA_PAPER_SECRET` for this phase. Resetting a paper account may require new keys; changing account IDs requires a separate database to keep history isolated. See [Alpaca paper trading](https://docs.alpaca.markets/us/docs/paper-trading).
+
+```sh
+npm ci
+npm run check
+npm test
+# Optional host development, with Compose PostgreSQL running:
+npm run dev
+```
+
+Do not run the host engine and container engine against the same database concurrently. The second executor will refuse to start.
+
+## Validate the lifecycle
+
+Read-only paper connectivity check (requires credentials, never submits orders):
+
+```sh
+PAPER_INTEGRATION=true npm run test:paper
+```
+
+Explicit paper-order acceptance test (submits one QQQ share, waits for fill, closes it, stops entries):
+
+```sh
+PAPER_ORDER_TEST=true TRADING_MODE=paper npm run test:paper:orders
+```
+
+This second command requires a running API and a dedicated paper account with no positions or open orders. It refuses non-paper servers. It skips if the market is closed and reports that actual execution remains untested. On timeout or an ambiguous result, it stops new entries and reports the IDs; inspect existing orders and positions before any further action. It does not silently cancel or liquidate a partly completed test. Market fills are not price-guaranteed; use manual limit signals for bounded entry prices.
+
+For step-by-step operations, partial fills, cancellations, shutdown, and recovery, see [the runbook](docs/operations.md). Full endpoint details and examples are in [the API guide](docs/api.md), with a basic discovery schema at `/openapi.json`.
+
+## What is implemented
+
+- Fixed paper/live environment selection, separate credentials, strict configuration and test isolation.
+- Normalized brokerage contract; account, positions, orders, clock/calendar, prices, historical bars, fills and cancellation.
+- Authenticated market and order streams with reconnect, subscription acknowledgement and heartbeat detection.
+- Controlled strategy → signal → decision → deterministic risk checks → persisted order intent → submission → reconciliation.
+- UUID signal deduplication, broker client IDs, crash recovery, unknown-submission quarantine and one database executor.
+- Risk checks for cash/no leverage, long-only positions, position/order/portfolio caps, daily loss and trade count, allowed symbols, market hours, stale inputs, stopped entries and kill switch.
+- Persisted signals, decisions, risk evaluations/context, order transitions, fills, account/position snapshots, bars, sessions, controls and execution errors.
+- Local management API, Docker Compose, migrations and automated tests.
+
+## Repository
+
+```text
+src/
+  config/      Environment validation and fixed endpoints
+  broker/      Brokerage contract and Alpaca REST normalization
+  strategy/    Controlled paper-only strategy and signal validation
+  engine/      Decisions, risk, submission, reconciliation and controls
+  market/      Market-data and trade-update streams
+  db/          PostgreSQL persistence and migration runner
+  api/         Local HTTP management endpoints
+  main.js      Process lifecycle and composition root
+migrations/    Versioned SQL
+scripts/       Checks and explicit paper-validation commands
+test/          Mocked tests plus real PostgreSQL integration tests
+docs/          Architecture, operations, API and acceptance status
+```
+
+[Architecture and trade-offs](docs/architecture.md) · [Verification and remaining acceptance](docs/acceptance.md)

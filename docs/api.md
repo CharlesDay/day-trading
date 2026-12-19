@@ -1,0 +1,59 @@
+# Local API
+
+Every response includes `mode` and `requestId`. Trading results can be rejected even when HTTP is 200; inspect `result.status` and risk checks. Invalid requests return 400, local-access guards 403, unknown routes 404, dependency failures generally 503. Readiness is 503 until successful recent reconciliation. Liveness does not imply trading readiness.
+
+All mutations require `Content-Type: application/json`, `X-Local-Action: confirm`, and a JSON object body (use `{}` when no fields are needed). Browser-origin requests are disabled. Bind only to localhost; do not reverse-proxy or publicly expose this unauthenticated interface.
+
+| GET endpoint | Result / parameters |
+| --- | --- |
+| `/health` | Process liveness |
+| `/ready` | DB and recent brokerage reconciliation status, stream connection states |
+| `/status`, `/risk/status` | Persisted controls, configured limits, symbols, reconciliation time, Chicago reporting time |
+| `/account` | Equity, cash, buying power, prior-close equity and account restrictions |
+| `/positions` | Current authoritative broker positions |
+| `/orders` | Local order intents and last reconciled status |
+| `/trades` | Persisted actual fill activities |
+| `/signals` | Signals and their last execution status |
+| `/strategies` | Controlled validation strategy descriptor |
+| `/performance` | Account equity change since previous close, not strategy attribution |
+| `/clock` | Broker market clock, next open/close |
+| `/calendar?start=2026-12-01&end=2026-12-31` | Trading sessions, holidays and early-close times from Alpaca |
+| `/market/latest?symbol=QQQ` | Latest trade with timestamp and configured feed |
+| `/market/bars?symbol=QQQ&start=2026-12-01&end=2026-12-02` | Historical bars and `nextPageToken`; use `pageToken` to continue |
+| `/broker/orders?status=all` | Broker history page (max 500); `status=open/closed/all`, optional `until` |
+| `/audit/decisions`, `/audit/risk` | Saved decisions and risk checks/context |
+| `/audit/order-events`, `/audit/events` | Order transitions, controls, stream events and errors |
+| `/audit/snapshots`, `/audit/sessions` | Account/position snapshots and process sessions |
+| `/openapi.json` | Basic OpenAPI discovery specification |
+
+Local collection endpoints accept `limit` (1–500, default 100) and `offset` (default 0). For broker order history, `until` is a timestamp boundary, not an opaque cursor. At timestamp ties or a 500-row boundary, use broker order IDs to verify completeness rather than assuming an exhaustive export.
+
+| POST endpoint | Body / behavior |
+| --- | --- |
+| `/trading/start` | `{}`; reconcile then enable paper entries; refuses a kill switch or unknown intent |
+| `/trading/stop` | `{}`; disable new entries |
+| `/trading/kill-switch` | `{"enabled":true}`; persist kill switch and stop entries; false clears switch but does not restart |
+| `/test/signals` | Controlled paper-only signal input below |
+| `/positions/close` | Same signal input with action forced to `CLOSE_POSITION`; requires ID and symbol |
+| `/orders/cancel` | `{"orderId":"broker UUID"}`; explicit cancel followed by reconciliation |
+| `/reconcile` | `{}`; refresh orders, fill activities and portfolio snapshots |
+
+## Controlled input
+
+```json
+{
+  "id": "d0d956b8-3772-4eca-8075-1a418d01cc50",
+  "symbol": "QQQ",
+  "action": "BUY",
+  "qty": 1,
+  "orderType": "limit",
+  "limitPrice": "500.00",
+  "reason": "Explicit paper lifecycle validation"
+}
+```
+
+The displayed price is an example, not a recommendation or current quote. Obtain a fresh price and choose your own test limit.
+
+`id` is a caller-generated UUID and is the idempotency key. `action` is BUY, SELL, HOLD, REDUCE_POSITION or CLOSE_POSITION. `qty` is a positive integer except for HOLD/CLOSE_POSITION; CLOSE_POSITION derives the whole-share quantity from the current broker position. SELL and REDUCE_POSITION both reduce an existing long holding and cannot create a short. `orderType` defaults to market; limit requires a positive decimal string with at most two decimal places. Only DAY orders and regular market hours are supported. `reason` defaults to an explicit test label. Optional `timestamp` must be fresh; strategy identity/version and metadata are generated internally. Clients cannot supply their own portfolio, price or risk approvals.
+
+Use a fresh UUID for each genuinely new signal, and the same UUID when retrying the same request after a lost HTTP response. A duplicate signal returns its stored record; it does not execute again. Do not use new IDs to bypass an unknown submission.

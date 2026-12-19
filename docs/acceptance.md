@@ -1,0 +1,34 @@
+# Phase 1 verification status
+
+Verified December 18, 2026. **Phase 1 is not yet fully accepted:** actual Alpaca paper connectivity, streaming, fills and the buy/close round trip require credentials and open market hours.
+
+## Completed locally
+
+| Area | Evidence |
+| --- | --- |
+| JavaScript syntax | `npm run check` passed |
+| Mocked suite | `npm test`: 65 passed, zero failed/skipped; external networking blocked |
+| Real PostgreSQL | `npm run test:db`: seven integration subtests plus parent test passed on PostgreSQL 17 |
+| SQL migrations | Applied on real PostgreSQL; repeat application creates no duplicate migration |
+| Single executor | A second connection cannot acquire the lock or change the first executor's controls |
+| Durable execution | Signals, decisions, risk context, order transitions and fills persisted and queried |
+| Recovery | Duplicate UUIDs, committed intents, unknown submission outcomes, restarts and persisted kill switch covered |
+| Partial/terminal fills | Mocked broker state progresses through partial fill, full fill, and subsequent close against real database |
+| Risk controls | Cash/exposure/order/position limits, trade count, daily loss, stale/future data, market hours, allowed symbol, no shorts and kill switch covered |
+| Stream behavior | Authentication/subscription acknowledgements, binary JSON frames, reconnect, malformed messages and reconciliation notifications covered with mocked sockets |
+| Local API | HTTP tests verify mode, readiness, browser-origin/Host restrictions, mutation confirmation and controlled signals |
+| Containers | Node image builds; PostgreSQL and engine start with healthy liveness checks and localhost mappings |
+| Missing credentials | Running container explicitly reports paper/stopped, no streams, readiness 503 |
+| Dependencies | Lockfile present; install reported zero known npm vulnerabilities at implementation time |
+
+The PostgreSQL integration suite found and verified a fix for array-to-JSON serialization. The concurrency tests cover emergency stop arriving while an intent commits and while a prior start operation is in progress.
+
+## Pending actual paper acceptance
+
+- Add paper keys in ignored `.env` and recreate the engine container.
+- Verify account/buying power, QQQ historical/current data, clock/calendar and both authenticated stream subscriptions with the selected entitlement.
+- During regular market hours, execute the explicit controlled paper-order test; confirm the entry fill, position, closing fill and zero position.
+- Restart with broker-backed state and confirm reconciliation against the real paper account without duplicate orders.
+- Verify actual Alpaca cancellation, rejection and partial-fill behavior when these states occur; automated tests currently simulate them.
+
+No live trading was activated or tested. No real brokerage order was submitted during implementation. Future phases remain unimplemented. The implementation deliberately limits Phase 1 to whole-share long-only unleveraged DAY equity orders; longer-term needs and operational limitations are documented in `architecture.md`.

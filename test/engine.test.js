@@ -100,3 +100,9 @@ test('kill request while intent is committing prevents the subsequent network su
   const result = await f.engine.controlled(signal()); await kill;
   assert.equal(result.status, 'not_submitted'); assert.equal(f.broker.submissions, 0);
 });
+test('a start already in progress cannot clear a newer emergency stop', async () => {
+  const f = fixture(); const account = f.broker.account.bind(f.broker); let stop;
+  f.broker.account = async () => { stop ??= f.engine.control('kill-switch', true); return account(); };
+  await assert.rejects(f.engine.control('start'), /Stop requested/); await stop;
+  assert.equal(f.engine.entryHalt, true); assert.equal((await f.store.state()).enabled, false);
+});

@@ -28,7 +28,9 @@ test('PostgreSQL migrations, executor exclusion, audit persistence and restart r
   store = new Store(client, 'paper'); await store.acquire();
   await t.test('second executor cannot acquire ownership', async () => {
     other = await connect(); const second = new Store(other, 'paper');
-    await assert.rejects(second.acquire(), /Another executor/); await other.end(); other = null;
+    await store.setState({ enabled: true });
+    await assert.rejects(second.acquire(), /Another executor/); await second.close(); other = null;
+    assert.equal((await store.state()).enabled, true);
   });
   const broker = new MockBroker(); let engine = new Engine({ store, broker, config: config(), logger: { error() {} } });
   const s = signal(); let result;

@@ -13,7 +13,8 @@
     "test": "node --test --import ./test/no-network.js test/*.test.js",
     "test:db": "node --env-file-if-exists=.env --import ./test/no-network.js --test test/database.integration.js",
     "test:paper": "node --env-file-if-exists=.env scripts/paper-check.js",
-    "check": "node scripts/check.js"
+    "check": "node scripts/check.js",
+    "test:paper:orders": "node --env-file-if-exists=.env scripts/paper-lifecycle.js"
   },
   "dependencies": {
     "decimal.js": "10.6.0",

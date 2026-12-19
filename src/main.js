@@ -26,9 +26,8 @@ async function shutdown(signal, exitCode = 0) {
 let engine;
 try {
   await client.connect();
-  await migrate(client);
   store = new Store(client, config.mode);
-  await store.acquire();
+  await store.acquire(migrate);
   const broker = new AlpacaBroker(config);
   engine = new Engine({ broker, store, config, logger });
   client.on('error', () => { engine.reconciled = false; shutdown('database_connection_lost', 1); });
