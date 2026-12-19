@@ -111,6 +111,6 @@ Open **Risk & controls → Edit settings** in the active account to change order
 
 ## Strategy research
 
-See [NQ breakout strategy](docs/nq-breakout-strategy.md) for replay rules, datasets, saved runs, and reproduction commands. Run `npm run test:strategy` for the strategy tests. Local CSV data and JSON research reports are kept in ignored `data/` and `reports/` directories.
+See [NQ breakout strategy](docs/nq-breakout-strategy.md) for replay rules, datasets, saved runs, and reproduction commands. Run `npm run test:strategy` for the strategy tests. The Strategy lab also illustrates how a chosen starting balance and fixed risk per trade translate the replay's R totals into dollars; it does not model contract sizing or margin. Local CSV data and JSON research reports are kept in ignored `data/` and `reports/` directories.
 
 The active workspace is `/Users/user/projects/day-trading`. Run all development, tests, and local startup commands from this repository.

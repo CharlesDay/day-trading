@@ -4,6 +4,7 @@
   import HelpTip from '../lib/HelpTip.svelte';
   import { help } from '../lib/help.js';
   import EquityChart from '../lib/EquityChart.svelte';
+  import { fixedRiskProjection } from '../lib/r-projection.js';
   import { money, signedMoney, number, time, shortTime, human, tone, terminal, orderData } from '../lib/format.js';
   import { api, exportCsv } from '../lib/api.js';
   let editingSettings = $state(false); let settingsForm = $state({}); let settingsError = $state(''); let settingsSaving = $state(false);
@@ -20,6 +21,7 @@
   let backtestConfig = $state(null); let backtestForm = $state({}); let backtestResult = $state(null);
   let backtestError = $state(''); let backtestRunning = $state(false); let backtestChecks = $state(false);
   let backtestRuns = $state([]); let selectedBacktest = $state(null); let backtestHistoryLoading = $state(false);
+  let projectionCapital = $state(4000); let projectionRiskPercent = $state(3);
   const nav = [{ id: 'overview', label: 'Overview', icon: 'overview' }, { id: 'journal', label: 'Trade journal', icon: 'journal' },
     { id: 'orders', label: 'Orders', icon: 'orders' }, { id: 'signals', label: 'Signals & decisions', icon: 'signal' },
     { id: 'strategy', label: 'Strategy lab', icon: 'trend' }, { id: 'risk', label: 'Risk & controls', icon: 'shield' }];
@@ -34,6 +36,7 @@
   const equityChange = $derived(data?.account ? Number(data.account.equity) - Number(data.account.lastEquity) : null);
   const grossExposure = $derived((data?.positions ?? []).reduce((sum, p) => sum + Math.abs(Number(p.marketValue)), 0));
   const title = $derived(nav.find(n => n.id === tab)?.label ?? 'Overview');
+  const projection = $derived(fixedRiskProjection(backtestResult?.baseline?.totalR, projectionCapital, projectionRiskPercent));
   const viewData = $derived(accountView === 'live' ? liveData : paperData);
   const viewError = $derived(accountView === 'live' ? liveError : paperError);
   const viewLoading = $derived(accountView === 'live' ? liveLoading : paperLoading);
@@ -316,7 +319,7 @@
                 {:else if !backtestResult}<section class="panel empty-state strategy-empty"><div class="empty-icon"><Icon name="trend" size={28}/></div><h3>Ready for a historical replay</h3><p>Run the defaults first, then change one parameter family at a time so comparisons remain interpretable.</p></section>
                 {:else}
                   <div class="strategy-summary">
-                    <section class="metric"><div class="metric-label">Total return</div><div class="metric-value positive">{backtestResult.baseline.totalR >= 0 ? '+' : ''}{backtestResult.baseline.totalR.toFixed(2)}R</div><div class="metric-foot">{number(backtestResult.baseline.trades)} trades</div></section>
+                    <section class="metric"><div class="metric-label">Total R</div><div class="metric-value positive">{backtestResult.baseline.totalR >= 0 ? '+' : ''}{backtestResult.baseline.totalR.toFixed(2)}R</div><div class="metric-foot">{number(backtestResult.baseline.trades)} trades · {backtestResult.dataset.first} to {backtestResult.dataset.last}</div></section>
                     <section class="metric"><div class="metric-label">Reward / risk</div><div class="metric-value">{backtestResult.baseline.rewardRisk.toFixed(2)}</div><div class="metric-foot">Average winning R ÷ losing R</div></section>
                     <section class="metric"><div class="metric-label">Profit factor</div><div class="metric-value">{backtestResult.baseline.profitFactorR.toFixed(2)}</div><div class="metric-foot">Gross winning R ÷ losing R</div></section>
                     <section class="metric"><div class="metric-label">Maximum drawdown</div><div class="metric-value">{backtestResult.baseline.maxDrawdownR.toFixed(2)}R</div><div class="metric-foot">Longest loss streak · {backtestResult.baseline.longestLossStreak}</div></section>
@@ -325,6 +328,14 @@
                     <div class="result-grid">{#each [['Win rate',`${(backtestResult.baseline.winRate * 100).toFixed(2)}%`],['Expectancy',`${backtestResult.baseline.expectancyR >= 0 ? '+' : ''}${backtestResult.baseline.expectancyR.toFixed(3)}R`],['Median trade',`${backtestResult.baseline.medianR.toFixed(3)}R`],['Without best 5%',`${backtestResult.baseline.excludingBest5pctR.toFixed(2)}R`],['Net modeled P&L',money(backtestResult.baseline.net)],['Days between highs',number(backtestResult.baseline.daysBetweenHighsOrLastTrade)]] as [label,value]}<div><span>{label}</span><strong>{value}</strong></div>{/each}</div>
                   </section>
                   <section class="panel mt-4"><div class="panel-heading"><h2>Yearly R</h2><span class="badge">ONE NQ CONTRACT</span></div><div class="year-grid">{#each Object.entries(backtestResult.baseline.yearly) as [year,r]}<div><span>{year}</span><strong class:positive={r >= 0} class:negative={r < 0}>{r >= 0 ? '+' : ''}{r.toFixed(2)}R</strong></div>{/each}</div></section>
+                  <section class="panel mt-4"><h2>What would R mean in dollars?</h2><p class="caption mt-2">A simple fixed-risk illustration using this replay's R totals.</p>
+                    <div class="projection-inputs mt-4"><label>Starting capital ($)<input type="number" min="1" step="1" bind:value={projectionCapital}/></label><label>Risk per trade (%)<input type="number" min="0.01" max="100" step="0.1" bind:value={projectionRiskPercent}/></label></div>
+                    {#if projection}
+                      <div class="result-grid mt-4"><div><span>Fixed risk per trade</span><strong>{money(projection.riskPerTrade)}</strong></div><div><span>Replay-period profit</span><strong class={tone(projection.profit)}>{signedMoney(projection.profit)}</strong></div><div><span>Replay-period ending capital</span><strong>{money(projection.endingCapital)}</strong></div></div>
+                      <div class="year-grid mt-4">{#each Object.entries(backtestResult.baseline.yearly) as [year,r]}<div><span>{year} · {r.toFixed(2)}R</span><strong class={tone(r)}>{signedMoney(r * projection.riskPerTrade)}</strong></div>{/each}</div>
+                    {:else}<p class="negative mt-4" role="alert">Enter positive capital and a risk percentage from 0.01% to 100%.</p>{/if}
+                    <p class="caption mt-4">Uses the same dollar risk on every trade, based on starting capital. The replay uses one NQ contract with changing stop distances; these figures do not model contract sizing, margin, compounding, or future returns. Some calendar years in this dataset are incomplete.</p>
+                  </section>
                   <section class="panel mt-4"><h2>Exit and cost checks</h2><div class="comparison-grid mt-4"><div><span>Default trailing exit</span><strong>{backtestResult.baseline.totalR.toFixed(2)}R</strong></div><div><span>Initial stop + 15:55 exit</span><strong>{backtestResult.fixedStop.totalR.toFixed(2)}R</strong></div><div><span>One-point slippage</span><strong>{backtestResult.pointSlippage.totalR.toFixed(2)}R</strong></div></div></section>
                   {#if backtestResult.checks}<section class="panel mt-4"><div class="panel-heading"><h2>Robustness</h2><span class="badge green">{backtestResult.checks.profitable} / 80 PROFITABLE</span></div><div class="result-grid"><div><span>Worst parameter result</span><strong>{backtestResult.checks.worstR.toFixed(2)}R</strong></div><div><span>Random median</span><strong>{backtestResult.checks.randomMedianR.toFixed(2)}R</strong></div><div><span>Best random run</span><strong>{backtestResult.checks.randomBestR.toFixed(2)}R</strong></div><div><span>Strategy minus best random</span><strong>{(backtestResult.baseline.totalR - backtestResult.checks.randomBestR).toFixed(2)}R</strong></div></div></section>{/if}
                   {#if selectedBacktest}
