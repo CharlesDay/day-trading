@@ -7,18 +7,36 @@
     "node": ">=24 <25"
   },
   "scripts": {
-    "start": "node --env-file-if-exists=.env src/main.js",
+    "start": "node scripts/local.js start",
     "dev": "node --watch --env-file-if-exists=.env src/main.js",
     "migrate": "node --env-file-if-exists=.env scripts/migrate.js",
     "test": "node --test --import ./test/no-network.js test/*.test.js",
     "test:db": "node --env-file-if-exists=.env --import ./test/no-network.js --test test/database.integration.js",
     "test:paper": "node --env-file-if-exists=.env scripts/paper-check.js",
     "check": "node scripts/check.js",
-    "test:paper:orders": "node --env-file-if-exists=.env scripts/paper-lifecycle.js"
+    "test:paper:orders": "node --env-file-if-exists=.env scripts/paper-lifecycle.js",
+    "stop": "node scripts/local.js stop",
+    "logs": "node scripts/local.js logs",
+    "status": "node scripts/local.js status",
+    "build": "vite build",
+    "ui:dev": "vite dev",
+    "ui:check": "svelte-kit sync && svelte-check --tsconfig ./ui/jsconfig.json"
   },
   "dependencies": {
     "decimal.js": "10.6.0",
     "pg": "8.23.1",
     "ws": "8.23.4"
+  },
+  "devDependencies": {
+    "@sveltejs/adapter-static": "4.0.1",
+    "@sveltejs/kit": "3.5.3",
+    "@sveltejs/ts-content-mapper": "0.2.1",
+    "@sveltejs/vite-plugin-svelte": "7.3.3",
+    "@tailwindcss/vite": "4.3.5",
+    "svelte": "5.61.1",
+    "svelte-check": "4.8.1",
+    "tailwindcss": "4.3.5",
+    "typescript": "7.1.2",
+    "vite": "8.4.4"
   }
 }

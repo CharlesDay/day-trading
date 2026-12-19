@@ -23,6 +23,7 @@ services:
       DATABASE_URL: postgres://trading:local_only@postgres:5432/trading
       HOST: 0.0.0.0
       CONTAINER_LOCAL_BIND: "true"
+      PORT: "3000"
     ports:
       - "127.0.0.1:${APP_PORT:-3000}:3000"
     depends_on:

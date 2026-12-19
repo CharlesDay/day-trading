@@ -67,6 +67,37 @@ export class Store {
     if (linked.has(name)) return (await this.query(`SELECT d.* FROM ${name} d JOIN signals s ON s.id=d.signal_id WHERE s.mode=$1 ORDER BY d.id DESC LIMIT $2 OFFSET $3`, [this.mode, limit, offset])).rows;
     return (await this.query(`SELECT * FROM ${name} WHERE mode=$1 ORDER BY ${name === 'fills' ? 'id' : name === 'sessions' ? 'started_at' : 'created_at'} DESC LIMIT $2 OFFSET $3`, [this.mode, limit, offset])).rows;
   }
+  async journalData() {
+    return (await this.query(`SELECT f.data || jsonb_build_object('signalId',o.signal_id,
+      'strategyId',s.payload->>'strategyId','strategyVersion',s.payload->>'strategyVersion') AS fill
+      FROM fills f LEFT JOIN orders o ON o.broker_id=f.broker_order_id AND o.mode=f.mode
+      LEFT JOIN signals s ON s.id=o.signal_id AND s.mode=f.mode
+      WHERE f.mode=$1 ORDER BY (f.data->>'timestamp')::timestamptz,f.id`, [this.mode])).rows.map(r => r.fill);
+  }
+  async latestSnapshot(kind) {
+    return (await this.query('SELECT data,created_at FROM snapshots WHERE mode=$1 AND kind=$2 ORDER BY created_at DESC,id DESC LIMIT 1', [this.mode, kind])).rows[0];
+  }
+  async dashboardData() {
+    const account = await this.latestSnapshot('account');
+    const positions = await this.latestSnapshot('positions');
+    const history = (await this.query(`SELECT DISTINCT ON (date_trunc('minute',created_at)) created_at,data->>'equity' AS equity
+      FROM snapshots WHERE mode=$1 AND kind='account' AND created_at > now()-interval '24 hours'
+      ORDER BY date_trunc('minute',created_at) DESC,created_at DESC LIMIT 1440`, [this.mode])).rows.reverse();
+    return { account: account?.data ?? null, positions: positions?.data ?? [],
+      accountHistory: history.map(r => ({ timestamp: r.created_at, equity: r.equity })),
+      fills: await this.journalData(), orders: await this.list('orders',100),
+      signals: await this.list('signals',100), events: await this.list('events',30) };
+  }
+  async signalAudit(id) {
+    const signal = await this.signal(id);
+    if (!signal) return null;
+    const decisions = (await this.query('SELECT * FROM decisions WHERE signal_id=$1 ORDER BY id',[id])).rows;
+    const risks = (await this.query('SELECT * FROM risk_evaluations WHERE signal_id=$1 ORDER BY id',[id])).rows;
+    const orders = (await this.query('SELECT * FROM orders WHERE signal_id=$1 AND mode=$2',[id,this.mode])).rows;
+    const events = (await this.query('SELECT e.* FROM order_events e JOIN orders o ON o.client_id=e.client_id WHERE o.signal_id=$1 AND o.mode=$2 ORDER BY e.id',[id,this.mode])).rows;
+    const fills = (await this.query('SELECT f.data FROM fills f JOIN orders o ON o.broker_id=f.broker_order_id AND o.mode=f.mode WHERE o.signal_id=$1 AND f.mode=$2',[id,this.mode])).rows.map(r=>r.data);
+    return { signal, decisions, risks, orders, events, fills };
+  }
   async close() {
     if (this.healthy && this.ownsLock && this.sessionId) {
       await this.setState({ enabled: false });

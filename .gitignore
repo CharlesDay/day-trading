@@ -6,3 +6,6 @@ coverage/
 *.log
 .DS_Store
 /trading-backup*.sql
+.idea/
+.svelte-kit/
+ui/build/

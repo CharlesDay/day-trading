@@ -29,6 +29,13 @@ export class MemoryStore {
   async fill(f) { this.fills.set(f.id, f); }
   async snapshot(kind, data) { this.snapshots.push({ kind, data }); }
   async market() {}
+  async dashboardData() { return { account: await this.accountSnapshot(), positions: this.positionsSnapshot(), accountHistory: [],
+    fills: [...this.fills.values()], orders: await this.list('orders'), signals: await this.list('signals'), events: this.events }; }
+  async accountSnapshot() { return this.snapshots.filter(s => s.kind === 'account').at(-1)?.data ?? null; }
+  positionsSnapshot() { return this.snapshots.filter(s => s.kind === 'positions').at(-1)?.data ?? []; }
+  async journalData() { return [...this.fills.values()]; }
+  async latestSnapshot(kind) { return { data: kind === 'positions' ? this.positionsSnapshot() : await this.accountSnapshot() }; }
+  async signalAudit(id) { const signal = this.signals.get(id); return signal ? { signal, decisions: this.decisions.filter(d => d.id === id), risks: this.risks.filter(r => r.id === id), orders: [...this.orders.values()].filter(o => o.signal_id === id), events: [], fills: [] } : null; }
   async list(name) { return name === 'signals' ? [...this.signals.values()] : name === 'orders' ? [...this.orders.values()] : []; }
 }
 export class MockBroker {

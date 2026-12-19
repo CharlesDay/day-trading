@@ -23,7 +23,7 @@ test('PostgreSQL migrations, executor exclusion, audit persistence and restart r
   });
   await t.test('migrations apply once and are repeatable', async () => {
     await migrate(client); await migrate(client);
-    assert.equal((await client.query('SELECT count(*) FROM schema_migrations')).rows[0].count, '1');
+    assert.equal((await client.query('SELECT count(*) FROM schema_migrations')).rows[0].count, '2');
   });
   store = new Store(client, 'paper'); await store.acquire();
   await t.test('second executor cannot acquire ownership', async () => {

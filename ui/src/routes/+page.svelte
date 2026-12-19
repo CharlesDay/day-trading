@@ -1,0 +1,207 @@
+<script>
+  import { onMount } from 'svelte';
+  import Icon from '../lib/Icon.svelte';
+  import EquityChart from '../lib/EquityChart.svelte';
+  import { money, signedMoney, number, time, shortTime, human, tone, terminal, orderData } from '../lib/format.js';
+  import { api, exportCsv } from '../lib/api.js';
+  let data = $state(null); let error = $state(''); let refreshing = $state(false); let tab = $state('overview');
+  let scope = $state('account'); let search = $state(''); let tradeFilter = $state('all'); let orderFilter = $state('all');
+  let journal = $state(null); let notice = $state(null); let audit = $state(null); let auditLoading = $state(false);
+  let dialog; let confirmation = $state(null); let busy = $state(false); let actionError = $state('');
+  let orderAction = $state('BUY'); let orderSymbol = $state('QQQ'); let orderQty = $state(1);
+  let orderType = $state('limit'); let limitPrice = $state(''); let reason = $state('Controlled paper test from dashboard');
+  let pendingOrder = $state(null); let selectedTrade = $state(null);
+  const nav = [{ id: 'overview', label: 'Overview', icon: 'overview' }, { id: 'journal', label: 'Trade journal', icon: 'journal' },
+    { id: 'orders', label: 'Orders', icon: 'orders' }, { id: 'signals', label: 'Signals & decisions', icon: 'signal' }, { id: 'risk', label: 'Risk & controls', icon: 'shield' }];
+  const journalData = $derived(journal ?? data?.journal);
+  const stats = $derived(journalData?.summary?.[scope]);
+  const openOrders = $derived((data?.orders ?? []).filter(o => !terminal.has(o.status)));
+  const selectedRows = $derived((journalData?.trades ?? []).filter(t => (scope === 'account' || t.attribution === 'platform') &&
+    (tradeFilter === 'all' || t.status === tradeFilter || t.outcome === tradeFilter) && t.symbol.toLowerCase().includes(search.toLowerCase())));
+  const orderRows = $derived((data?.orders ?? []).filter(o => orderFilter === 'all' || (orderFilter === 'open' ? !terminal.has(o.status) : o.status === orderFilter)));
+  const marketOpen = $derived(Boolean(data?.clock?.open && Date.now() - Date.parse(data.clock.timestamp) < 120000));
+  const canOrder = $derived(Boolean(data?.mode === 'paper' && data?.connected && marketOpen));
+  const equityChange = $derived(data?.account ? Number(data.account.equity) - Number(data.account.lastEquity) : null);
+  const grossExposure = $derived((data?.positions ?? []).reduce((sum, p) => sum + Math.abs(Number(p.marketValue)), 0));
+  const title = $derived(nav.find(n => n.id === tab)?.label ?? 'Overview');
+  async function refresh() {
+    if (refreshing) return;
+    refreshing = true;
+    try { data = await api('/dashboard'); error = ''; if (tab === 'journal') journal = (await api('/journal')).journal; }
+    catch (e) { error = e.message; }
+    finally { refreshing = false; }
+  }
+  function navigate(id) { tab = id; selectedTrade = null; audit = null; window.location.hash = id; if (id === 'journal') refresh(); }
+  onMount(() => {
+    const syncHash = () => { const id = location.hash.slice(1); if (nav.some(n => n.id === id)) tab = id; };
+    syncHash(); window.addEventListener('hashchange', syncHash);
+    try { pendingOrder = JSON.parse(localStorage.getItem('day-trading.pending-order') ?? 'null'); } catch { /* Ignore corrupt local storage, never execute it. */ }
+    let disposed = false; let timer;
+    const tick = async () => { await refresh(); if (!disposed) timer = setTimeout(tick, 15000); };
+    tick();
+    return () => { disposed = true; clearTimeout(timer); window.removeEventListener('hashchange', syncHash); };
+  });
+  async function inspectSignal(id) {
+    auditLoading = true; selectedTrade = null; audit = null;
+    try { audit = (await api(`/audit/signals/${id}`)).audit; } catch (e) { notice = { kind: 'error', text: e.message }; }
+    finally { auditLoading = false; }
+  }
+  function confirm(action, payload = {}) {
+    actionError = ''; confirmation = { action, ...payload };
+    if (action === 'order') { orderSymbol = data?.symbols?.[0] ?? 'QQQ'; orderAction = 'BUY'; orderQty = 1; orderType = 'limit'; limitPrice = ''; }
+    dialog.showModal();
+  }
+  const confirmTitles = { start: 'Enable paper entries?', stop: 'Stop new entries?', kill: 'Activate emergency stop?', clear: 'Clear emergency stop?',
+    cancel: 'Cancel this paper order?', close: 'Close this paper position?', order: 'Create a controlled paper order', retry: 'Review the saved paper request' };
+  const confirmDetails = { start: 'This enables entry signals after reconciliation. It does not start an automated strategy or submit an order.',
+    stop: 'New entries will be blocked. Working orders remain active, and risk-checked position reductions remain available.',
+    kill: 'Persistently block new exposure. This does not cancel working orders or liquidate positions.',
+    clear: 'Clear the persistent emergency stop. Entries remain stopped until you explicitly enable them.',
+    cancel: 'Request cancellation at Alpaca. An order can still fill before cancellation is confirmed.',
+    close: 'Submit a market sell for the current whole-share position through the risk engine. Execution price is not guaranteed.',
+    order: 'This sends a real order to the simulated paper account. All risk checks run on submission. It is not a trading strategy.',
+    retry: 'The prior response was uncertain. Retry uses the same signal ID and identical order parameters to prevent duplicate submission.' };
+  async function execute() {
+    if (busy || !confirmation) return;
+    busy = true; actionError = '';
+    const c = confirmation;
+    try {
+      let path; let body = {};
+      if (['start', 'stop'].includes(c.action)) path = `/trading/${c.action}`;
+      else if (['kill', 'clear'].includes(c.action)) { path = '/trading/kill-switch'; body = { enabled: c.action === 'kill' }; }
+      else if (c.action === 'cancel') { path = '/orders/cancel'; body = { orderId: c.orderId }; }
+      else {
+        path = c.action === 'close' ? '/positions/close' : '/test/signals';
+        if (c.action === 'retry') { path = pendingOrder.path; body = pendingOrder.body; }
+        else {
+          if (pendingOrder) throw new Error('Review the saved unconfirmed request before creating another order.');
+          body = { id: crypto.randomUUID(), symbol: c.symbol ?? orderSymbol, action: c.action === 'close' ? 'CLOSE_POSITION' : orderAction,
+            orderType: c.action === 'close' ? 'market' : orderType, reason: c.action === 'close' ? 'Explicit close from paper dashboard' : reason };
+          if (c.action !== 'close') { body.qty = Number(orderQty); if (orderType === 'limit') body.limitPrice = limitPrice; }
+          if (body.action !== 'CLOSE_POSITION' && (!Number.isSafeInteger(body.qty) || body.qty <= 0)) throw new Error('Quantity must be a positive whole number.');
+          if (body.orderType === 'limit' && !/^\d+(\.\d{1,2})?$/.test(body.limitPrice)) throw new Error('Enter a positive limit price with at most two decimals.');
+          pendingOrder = { path, body }; localStorage.setItem('day-trading.pending-order', JSON.stringify(pendingOrder));
+        }
+      }
+      const response = await api(path, body); const result = response.result;
+      const status = result.status ?? result.signal?.status;
+      if (['order', 'close', 'retry'].includes(c.action)) {
+        if (status && !['unknown', 'submitting', 'received'].includes(status)) { localStorage.removeItem('day-trading.pending-order'); pendingOrder = null; }
+        const rejected = result.risk?.checks?.filter(check => !check.passed).map(check => human(check.name)).join(', ');
+        notice = { kind: ['risk_rejected', 'rejected', 'unknown', 'error'].includes(status) ? 'error' : 'success',
+          text: `Paper signal ${human(status)}.${rejected ? ` Blocked by: ${rejected}.` : ' Inspect order and fill status in the journal.'}` };
+      } else notice = { kind: 'success', text: c.action === 'cancel' ? 'Cancellation requested. Wait for the broker to confirm the final status.' : 'Paper controls updated.' };
+      dialog.close(); await refresh();
+    } catch (e) { actionError = e.message; }
+    finally { busy = false; }
+  }
+  async function reconcile() {
+    if (busy) return; busy = true;
+    try { await api('/reconcile', {}); await refresh(); notice = { kind: 'success', text: 'Orders, fills and positions reconciled with Alpaca.' }; }
+    catch (e) { notice = { kind: 'error', text: e.message }; }
+    finally { busy = false; }
+  }
+  async function downloadJournal() {
+    try { journal = (await api('/journal')).journal; exportCsv(journal.trades.filter(t => scope === 'account' || t.attribution === 'platform')); }
+    catch (e) { notice = { kind: 'error', text: e.message }; }
+  }
+</script>
+
+<svelte:head><title>Day Trading · Paper workspace</title><meta name="description" content="Your local paper trading workspace. Portfolio, trade journal, execution audit and risk controls."/></svelte:head>
+
+<div class="app-shell">
+  <aside class="sidebar">
+    <a class="brand" href="#overview" onclick={() => navigate('overview')} aria-label="Day Trading home"><span class="brand-icon"><i></i><i></i><i></i></span><span>day<span class="brand-light">trading</span><small>PERSONAL TRADING WORKSPACE</small></span></a>
+    <div class="workspace-label">WORKSPACE</div>
+    <nav aria-label="Main navigation">{#each nav as item}<a href={`#${item.id}`} class:active={tab === item.id} aria-current={tab === item.id ? 'page' : undefined} onclick={() => navigate(item.id)}><Icon name={item.icon}/><span>{item.label}</span>{#if item.id === 'orders' && openOrders.length}<span class="nav-count">{openOrders.length}</span>{/if}</a>{/each}</nav>
+    <div class="sidebar-bottom">
+      <div class="sandbox-note"><Icon name="shield" size={22}/><strong>A space to prove it.</strong><p>Test execution. Track outcomes. Build confidence.</p><span class="badge green">SIMULATED FUNDS</span></div>
+      <div class="local-workspace"><div class="avatar">CD</div><div><strong>Local workspace</strong><span>Alpaca · {data?.mode ?? 'Connecting'}</span></div><Icon name="code" size={17}/></div>
+    </div>
+  </aside>
+  <div class="main-shell">
+    <header class="topbar"><div class="breadcrumb">Workspace <span>/</span> <strong>{title}</strong></div><div class="flex items-center gap-4"><span class="badge" class:green={data?.mode === 'paper'} class:red={data?.mode === 'live'}>{data?.mode ? `${data.mode.toUpperCase()} ACCOUNT` : 'CONNECTING'}</span><span class="top-connection"><i class:online={data?.connected && !error}></i>{error ? 'Offline' : data?.connected ? 'Broker connected' : 'Awaiting connection'}</span></div></header>
+    <main>
+      <div class="route-anchors" aria-hidden="true"><span id="overview"></span><span id="journal"></span><span id="orders"></span><span id="signals"></span><span id="risk"></span></div>
+      <div class="page-heading"><div><div class="eyebrow">YOUR EDGE STARTS WITH VISIBILITY</div><h1>{tab === 'overview' ? 'Portfolio overview' : title}</h1><p>{tab === 'overview' ? 'Your account, execution, and outcomes. All in one place.' : tab === 'journal' ? 'From the first fill to the final exit. Every trade accounted for.' : tab === 'orders' ? 'Follow every order from intent to its final broker status.' : tab === 'signals' ? 'See what was proposed, what passed, and why.' : 'Hard limits and deliberate controls for your paper account.'}</p></div><div class="heading-actions"><button class="button secondary icon-button" aria-label="Refresh dashboard" disabled={refreshing} onclick={refresh}><Icon name="refresh"/></button><button class="button primary" disabled={!canOrder || !!pendingOrder} onclick={() => confirm('order')} title={!marketOpen ? 'Paper orders require an open market' : 'Create an explicit paper test signal'}><Icon name="plus" size={18}/>Paper order</button></div></div>
+
+      {#if error}<div class="banner error" role="alert"><Icon name="info"/><div><strong>Connection interrupted</strong><p>{error} {data ? `Last updated ${time(data.generatedAt)} CT.` : 'Run npm start to start the local engine.'}</p></div><button class="button subtle" onclick={refresh}>Retry</button></div>{/if}
+      {#if data && !data.credentialsConfigured}<div class="banner"><Icon name="wallet"/><div><strong>Connect your paper account</strong><p>Add ALPACA_PAPER_KEY and ALPACA_PAPER_SECRET to .env, then run npm start again. No real-money account is needed.</p></div></div>{:else if data && !data.connected && !error}<div class="banner error"><Icon name="info"/><div><strong>Broker reconciliation is not current</strong><p>Displayed snapshots may be stale. Order entry is unavailable until the engine reconnects.</p></div></div>{/if}
+      {#if data?.state.killSwitch}<div class="banner error"><Icon name="stop"/><div><strong>Emergency stop is active</strong><p>New exposure is blocked. Existing orders and positions are not automatically canceled or closed.</p></div><button class="button subtle" onclick={() => navigate('risk')}>View controls</button></div>{/if}
+      {#if pendingOrder}<div class="banner"><Icon name="info"/><div><strong>An unconfirmed paper request is saved</strong><p>Review its status before another order. Signal {pendingOrder.body?.id}.</p></div><button class="button subtle" onclick={() => confirm('retry')}>Review request</button></div>{/if}
+      {#if notice}<div class="banner" class:error={notice.kind === 'error'} role="status"><Icon name={notice.kind === 'error' ? 'info' : 'check'}/><p>{notice.text}</p><button class="icon-button" aria-label="Dismiss notification" onclick={() => notice = null}><Icon name="close" size={18}/></button></div>{/if}
+
+      {#if !data}<div class="loading-state"><span class="loading-ring"></span><h2>Connecting your workspace</h2><p>Loading account snapshots and execution history…</p></div>
+      {:else}
+        {#if tab === 'overview' || tab === 'journal'}
+          <div class="summary-grid">
+            <section class="metric"><div class="metric-label">{tab === 'journal' ? 'Realized P&L' : 'Account equity'}<Icon name={tab === 'journal' ? 'trend' : 'wallet'} size={18}/></div><div class="metric-value" class:positive={tab === 'journal' && Number(stats?.realizedPnl) > 0} class:negative={tab === 'journal' && Number(stats?.realizedPnl) < 0}>{tab === 'journal' ? money(stats?.realizedPnl) : money(data.account?.equity)}</div><div class="metric-foot">{#if tab === 'overview'}<span class={tone(equityChange)}>{signedMoney(equityChange)}</span><span>vs previous close</span>{:else}<span>FIFO matched exits · before fees</span>{/if}</div></section>
+            <section class="metric"><div class="metric-label">{tab === 'journal' ? 'Completed trades' : 'Realized P&L'}<Icon name="journal" size={18}/></div><div class="metric-value">{tab === 'journal' ? number(stats?.completed) : money(stats?.realizedPnl)}</div><div class="metric-foot">{tab === 'journal' ? `${stats?.wins ?? 0} wins · ${stats?.losses ?? 0} losses · ${stats?.breakeven ?? 0} flat` : 'All recorded matched exits · before fees'}</div></section>
+            <section class="metric"><div class="metric-label">Unrealized P&amp;L<Icon name="signal" size={18}/></div><div class="metric-value" class:positive={Number(data.journal.summary.unrealizedPnl) > 0} class:negative={Number(data.journal.summary.unrealizedPnl) < 0}>{data.account ? signedMoney(data.journal.summary.unrealizedPnl) : '—'}</div><div class="metric-foot">{data.positions.length} open position{data.positions.length === 1 ? '' : 's'} · account-wide</div></section>
+            <section class="metric"><div class="metric-label">Win rate<Icon name="trend" size={18}/></div><div class="metric-value">{stats?.winRate == null ? '—' : `${Number(stats.winRate).toFixed(1)}%`}</div><div class="metric-foot">{stats?.completed ? `${stats.wins} wins / ${stats.completed} completed trades` : 'Available after your first completed trade'}</div></section>
+          </div>
+        {/if}
+
+        {#if tab === 'overview'}
+          <div class="overview-grid">
+            <section class="panel chart-panel"><EquityChart history={data.accountHistory}/></section>
+            <section class="panel session-panel"><div class="panel-heading"><h2>Trading session</h2><span class="badge" class:amber={!marketOpen} class:green={marketOpen}>{data.clock ? marketOpen ? 'MARKET OPEN' : 'MARKET CLOSED' : 'UNAVAILABLE'}</span></div>
+              <div class="session-clock"><Icon name="clock" size={26}/><div><strong>{data.clock ? marketOpen ? 'Regular session' : 'Next market open' : 'Waiting for broker clock'}</strong><span>{data.clock ? time(marketOpen ? data.clock.nextClose : data.clock.nextOpen) + ' CT' : 'Check your connection'}</span></div></div>
+              <div class="detail-line"><span>Entry signals</span><strong class:positive={data.state.enabled}>{data.state.enabled ? 'Enabled' : 'Stopped'}</strong></div>
+              <div class="detail-line"><span>Strategy</span><strong>Controlled test</strong></div>
+              <div class="detail-line"><span>Orders today</span><strong>{data.tradesToday} <span class="muted">/ {data.risk.MAX_TRADES_PER_DAY}</span></strong></div>
+              <button class="button secondary full mt-5" disabled={!data.connected || data.mode !== 'paper' || data.state.killSwitch} onclick={() => confirm(data.state.enabled ? 'stop' : 'start')}><Icon name={data.state.enabled ? 'pause' : 'play'} size={16}/>{data.state.enabled ? 'Stop new entries' : 'Enable paper entries'}</button><p class="caption mt-3">Enabling entries does not start automatic trading.</p>
+            </section>
+          </div>
+          <div class="overview-grid lower-grid">
+            <section class="panel"><div class="panel-heading"><div><h2>Open positions</h2><p class="caption mt-1">Reconciled directly with Alpaca</p></div><span class="counter">{data.positions.length}</span></div>
+              {#if data.positions.length}<div class="table-wrap"><table><thead><tr><th>Symbol</th><th>Shares</th><th>Avg. entry</th><th>Market value</th><th>Unrealized</th><th></th></tr></thead><tbody>{#each data.positions as p}<tr><td><strong>{p.symbol}</strong></td><td>{number(p.qty)}</td><td>{money(p.averageEntryPrice)}</td><td>{money(p.marketValue)}</td><td class={tone(p.unrealizedPnl)}>{signedMoney(p.unrealizedPnl)}</td><td><button class="text-button" disabled={!canOrder || !!pendingOrder} onclick={() => confirm('close', { symbol: p.symbol, qty: p.qty })}>Close</button></td></tr>{/each}</tbody></table></div>
+              {:else}<div class="empty-state compact"><div class="empty-icon"><Icon name="wallet" size={25}/></div><h3>No open positions</h3><p>Your holdings will appear here after a paper order fills.</p></div>{/if}
+            </section>
+            <section class="panel buying-panel"><h2>Capital &amp; exposure</h2><div class="capital-value">{money(data.account?.cash)}</div><p class="caption">Available cash · leverage disabled</p><div class="exposure-track"><span style={`width:${Math.min(100, grossExposure / data.risk.MAX_PORTFOLIO_EXPOSURE * 100)}%`}></span></div><div class="flex justify-between caption mt-2"><span>{money(grossExposure, 0)} exposed</span><span>{money(data.risk.MAX_PORTFOLIO_EXPOSURE, 0)} limit</span></div><div class="detail-line mt-5"><span>Broker buying power</span><strong>{money(data.account?.buyingPower)}</strong></div><p class="caption mt-2">The engine uses cash limits even if Alpaca reports margin buying power.</p></section>
+          </div>
+          <section class="panel mt-6"><div class="panel-heading"><div><h2>Recent trades</h2><p class="caption mt-1">Completed position cycles and partial exits</p></div><button class="text-button" onclick={() => navigate('journal')}>Open journal <Icon name="chevron" size={16}/></button></div>
+            {#if data.journal.trades.length}<div class="table-wrap"><table><thead><tr><th>Symbol</th><th>Opened</th><th>Source</th><th>Status</th><th>Realized P&amp;L</th><th></th></tr></thead><tbody>{#each data.journal.trades.slice(0, 5) as trade}<tr><td><strong>{trade.symbol}</strong></td><td>{time(trade.openedAt)}</td><td>{human(trade.attribution)}</td><td><span class="badge" class:green={trade.outcome === 'win'} class:red={trade.outcome === 'loss'}>{human(trade.status)}</span></td><td class={tone(trade.realizedPnl)}>{signedMoney(trade.realizedPnl)}</td><td><button class="text-button" onclick={() => { navigate('journal'); selectedTrade = trade; }}>Details</button></td></tr>{/each}</tbody></table></div>
+            {:else}<div class="empty-state journal-empty"><div class="empty-icon"><Icon name="journal" size={26}/></div><div><h3>Your journal starts with a fill</h3><p>Every paper trade will have a story: its signal, risk checks, entry, exit, and result.</p></div><button class="button secondary" onclick={() => navigate('signals')}>Explore decisions</button></div>{/if}
+          </section>
+        {:else if tab === 'journal'}
+          <section class="panel"><div class="panel-heading flex-wrap"><div class="segmented"><button class:chosen={scope === 'account'} onclick={() => scope = 'account'}>Account-wide</button><button class:chosen={scope === 'platform'} onclick={() => scope = 'platform'}>Platform only</button></div><button class="button secondary" onclick={downloadJournal}><Icon name="download" size={17}/>Export CSV</button></div>
+            <div class="filter-row"><label class="search-field"><Icon name="search" size={18}/><input aria-label="Search journal by symbol" placeholder="Search symbol…" bind:value={search}/></label><select aria-label="Filter trade journal" bind:value={tradeFilter}><option value="all">All outcomes</option><option value="open">Open trades</option><option value="closed">Closed trades</option><option value="win">Wins</option><option value="loss">Losses</option><option value="breakeven">Breakeven</option></select><span class="caption">{selectedRows.length} trades · FIFO matching</span></div>
+            {#if selectedRows.length}<div class="table-wrap"><table><thead><tr><th>Symbol / source</th><th>Entry / exit</th><th>Shares</th><th>Average prices</th><th>Realized P&amp;L</th><th>Outcome</th><th></th></tr></thead><tbody>{#each selectedRows as trade}<tr><td><strong>{trade.symbol}</strong><small>{human(trade.attribution)}</small></td><td>{time(trade.openedAt)}<small>{trade.closedAt ? time(trade.closedAt) : 'Position remains open'}</small></td><td>{number(trade.quantity)}<small>{number(trade.remainingQty)} remaining</small></td><td>{money(trade.entryPrice)}<small>{money(trade.exitPrice)} exit</small></td><td class={tone(trade.realizedPnl)}>{signedMoney(trade.realizedPnl)}</td><td><span class="badge" class:green={trade.outcome === 'win'} class:red={trade.outcome === 'loss'} class:amber={trade.outcome === 'open'}>{human(trade.outcome)}</span></td><td><button class="text-button" onclick={() => { selectedTrade = trade; audit = null; }}>Details</button></td></tr>{/each}</tbody></table></div>
+            {:else}<div class="empty-state"><div class="empty-icon"><Icon name="journal" size={28}/></div><h3>{search || tradeFilter !== 'all' ? 'No matching trades' : 'A clean slate'}</h3><p>{search || tradeFilter !== 'all' ? 'Try another symbol or outcome filter.' : 'Filled orders will be paired into trades here. No simulated results or placeholder performance.'}</p></div>{/if}
+            <div class="panel-footnote">{journalData?.methodology}</div>
+          </section>
+          {#if journalData?.unmatched.length || journalData?.discrepancies.length}<div class="banner mt-5"><Icon name="info"/><div><strong>Some history needs review</strong><p>{journalData.unmatched.length} unmatched sell fills · {journalData.discrepancies.length} inventory differences. Unknown cost basis is excluded from P&amp;L.</p>{#each journalData.discrepancies as d}<p>{d.symbol}: journal {d.journalQty} shares, broker {d.brokerQty} shares.</p>{/each}</div></div>{/if}
+        {:else if tab === 'orders'}
+          <section class="panel"><div class="panel-heading"><div><h2>Order activity</h2><p class="caption mt-1">Latest 100 intents and reconciled broker orders</p></div><button class="button secondary" disabled={busy || !data.credentialsConfigured} onclick={reconcile}><Icon name="refresh" size={17}/>Reconcile</button></div><div class="filter-row"><div class="segmented">{#each ['all', 'open', 'filled', 'rejected', 'canceled'] as filter}<button class:chosen={orderFilter === filter} onclick={() => orderFilter = filter}>{human(filter)}</button>{/each}</div><span class="caption">{orderRows.length} orders</span></div>
+            {#if orderRows.length}<div class="table-wrap"><table><thead><tr><th>Symbol / side</th><th>Type / quantity</th><th>Filled / avg. price</th><th>Status</th><th>Created (CT)</th><th>Actions</th></tr></thead><tbody>{#each orderRows as order}{@const o = orderData(order)}<tr><td><strong>{o.symbol}</strong><small class:positive={o.side === 'buy'}>{human(o.side)}</small></td><td>{human(o.type)}<small>{number(o.qty)} shares {o.limitPrice ? `@ ${money(o.limitPrice)}` : ''}</small></td><td>{number(o.filledQty ?? 0)}<small>{money(o.averagePrice)}</small></td><td><span class="badge" class:green={order.status === 'filled'} class:red={['rejected', 'unknown'].includes(order.status)}>{human(order.status)}</span></td><td>{time(order.created_at)}</td><td><div class="flex gap-3">{#if order.signal_id}<button class="text-button" onclick={() => inspectSignal(order.signal_id)}>Audit</button>{/if}{#if !terminal.has(order.status) && order.broker_id}<button class="text-button danger-text" disabled={!data.connected || data.mode !== 'paper'} onclick={() => confirm('cancel', { orderId: order.broker_id, symbol: o.symbol })}>Cancel</button>{/if}</div></td></tr>{/each}</tbody></table></div>{:else}<div class="empty-state"><div class="empty-icon"><Icon name="orders" size={28}/></div><h3>No {orderFilter === 'all' ? '' : orderFilter} orders</h3><p>Orders appear when a signal passes risk checks and an intent is recorded.</p></div>{/if}
+          </section>
+        {:else if tab === 'signals'}
+          <section class="panel"><div class="panel-heading"><div><h2>Signals &amp; decisions</h2><p class="caption mt-1">Latest 100 signals · select one to follow its complete execution trail</p></div><span class="badge">CONTROLLED TEST v1.0.0</span></div>
+            {#if data.signals.length}<div class="table-wrap"><table><thead><tr><th>Symbol / action</th><th>Reason</th><th>Strategy</th><th>Outcome</th><th>Received (CT)</th><th></th></tr></thead><tbody>{#each data.signals as signal}<tr><td><strong>{signal.payload.symbol}</strong><small>{human(signal.payload.action)}</small></td><td class="reason-cell">{signal.payload.reason}</td><td>{signal.payload.strategyId}<small>v{signal.payload.strategyVersion}</small></td><td><span class="badge" class:red={['risk_rejected','rejected','error','unknown'].includes(signal.status)}>{human(signal.status)}</span></td><td>{time(signal.created_at)}</td><td><button class="text-button" onclick={() => inspectSignal(signal.id)}>Inspect</button></td></tr>{/each}</tbody></table></div>{:else}<div class="empty-state"><div class="empty-icon"><Icon name="signal" size={30}/></div><h3>No signals yet</h3><p>A controlled paper order generates a signal. Its decision, risk checks, and outcome will be recorded here.</p><span class="caption mt-3">There is no autonomous strategy running.</span></div>{/if}
+          </section>
+        {:else if tab === 'risk'}
+          <div class="overview-grid"><section class="panel"><div class="panel-heading"><h2>Hard risk limits</h2><span class="badge green">ENFORCED ON EVERY ORDER</span></div><div class="risk-grid">{#each [['Maximum order',money(data.risk.MAX_ORDER_VALUE)],['Maximum position',money(data.risk.MAX_POSITION_VALUE)],['Portfolio exposure',money(data.risk.MAX_PORTFOLIO_EXPOSURE)],['Daily loss limit',money(data.risk.MAX_DAILY_LOSS)],['Orders per day',data.risk.MAX_TRADES_PER_DAY],['Maximum data age',`${data.risk.MAX_DATA_AGE_SECONDS} seconds`]] as [label, value]}<div><span>{label}</span><strong>{value}</strong></div>{/each}</div><div class="safeguards"><span><Icon name="check" size={16}/>Long-only</span><span><Icon name="check" size={16}/>No leverage</span><span><Icon name="check" size={16}/>Regular market hours</span><span><Icon name="check" size={16}/>{data.symbols.join(', ')} only</span></div><p class="panel-footnote">Limits come from .env and cannot be changed by a strategy or through this dashboard. Restart after configuration changes.</p></section>
+            <section class="panel"><h2>Execution controls</h2><div class="control-block"><strong>Paper entries {data.state.enabled ? 'enabled' : 'stopped'}</strong><p>Reductions remain subject to hard risk checks.</p><button class="button secondary full" disabled={!data.connected || data.mode !== 'paper' || data.state.killSwitch} onclick={() => confirm(data.state.enabled ? 'stop' : 'start')}><Icon name={data.state.enabled ? 'pause' : 'play'} size={16}/>{data.state.enabled ? 'Stop new entries' : 'Enable paper entries'}</button></div><div class="control-block emergency"><strong>Emergency stop {data.state.killSwitch ? 'active' : 'ready'}</strong><p>Blocks new exposure across restarts. Does not cancel orders or close positions.</p><button class="button danger full" onclick={() => confirm(data.state.killSwitch ? 'clear' : 'kill')}><Icon name="stop" size={17}/>{data.state.killSwitch ? 'Clear emergency stop' : 'Activate emergency stop'}</button></div></section></div>
+          <section class="panel mt-6"><div class="panel-heading"><h2>System connections</h2><button class="text-button" onclick={refresh}>Refresh status</button></div><div class="connections-grid">{#each [['Broker reconciliation',data.connected ? 'Current' : 'Not current'],['Market data stream',human(data.streams.market)],['Order update stream',human(data.streams.orders)],['Data feed',data.feed.toUpperCase() + ' · equities']] as [label,value]}<div><span>{label}</span><strong>{value}</strong></div>{/each}</div><p class="panel-footnote">IEX is one exchange, not the full consolidated market. Prices and volume can differ from other feeds.</p></section>
+          <section class="panel mt-6"><h2>Recent operational events</h2>{#if data.events.length}<div class="event-list">{#each data.events.slice(0, 12) as event}<div><span class="event-marker"></span><strong>{human(event.kind)}</strong><span>{event.data.message ?? event.data.action ?? event.data.event ?? 'Recorded by the engine'}</span><time>{time(event.created_at)}</time></div>{/each}</div>{:else}<p class="caption mt-5">Operational events will appear as controls are used and the engine reconciles.</p>{/if}</section>
+        {/if}
+
+        {#if selectedTrade}<section class="panel detail-panel mt-6"><div class="panel-heading"><h2>{selectedTrade.symbol} trade details</h2><button class="icon-button" aria-label="Close trade details" onclick={() => selectedTrade = null}><Icon name="close"/></button></div><div class="detail-grid"><div><span>Realized P&amp;L</span><strong class={tone(selectedTrade.realizedPnl)}>{signedMoney(selectedTrade.realizedPnl)}</strong></div><div><span>Matched executions</span><strong>{selectedTrade.fillIds.length} fills</strong></div><div><span>Attribution</span><strong>{human(selectedTrade.attribution)}</strong></div></div><p class="caption mt-4">{selectedTrade.strategies.join(' · ')}</p><div class="flex flex-wrap gap-3 mt-4">{#each selectedTrade.signalIds as id}<button class="button secondary" onclick={() => inspectSignal(id)}>Inspect signal {id.slice(0,8)}</button>{/each}{#if !selectedTrade.signalIds.length}<p class="caption">No originating platform signal was found for these broker fills.</p>{/if}</div></section>{/if}
+        {#if auditLoading}<section class="panel mt-6"><p>Loading execution audit…</p></section>{/if}
+        {#if audit}<section class="panel detail-panel mt-6"><div class="panel-heading"><div><h2>Execution audit · {audit.signal.payload.symbol}</h2><p class="caption mt-1 mono">{audit.signal.id}</p></div><button class="icon-button" aria-label="Close audit" onclick={() => audit = null}><Icon name="close"/></button></div><p class="audit-reason">{audit.signal.payload.reason}</p><div class="audit-layout"><div><h3>Risk evaluations</h3>{#each audit.risks as evaluation}<div class="check-list">{#each evaluation.data.checks as check}<div class:negative={!check.passed}><Icon name={check.passed ? 'check' : 'close'} size={16}/><span>{human(check.name)}</span><strong>{check.passed ? 'Passed' : 'Blocked'}</strong></div>{/each}</div>{/each}{#if !audit.risks.length}<p class="caption mt-3">No risk evaluation recorded. Inspect the signal status and operational errors.</p>{/if}</div><div><h3>Order timeline</h3><div class="timeline"><div><strong>Signal received</strong><p>{time(audit.signal.created_at)} CT</p></div>{#each audit.events as event}<div><strong>{human(event.data.order?.status ?? event.data.status)}</strong><p>{time(event.created_at)} CT · {event.data.source ?? event.data.detail ?? ''}</p></div>{/each}{#each audit.fills as fill}<div><strong>Filled {number(fill.qty)} @ {money(fill.price)}</strong><p>{time(fill.timestamp)} CT</p></div>{/each}</div><details><summary>Recorded decision &amp; context</summary><pre>{JSON.stringify({ decisions: audit.decisions, risks: audit.risks }, null, 2)}</pre></details></div></div></section>{/if}
+      {/if}
+      <footer><span><span class="footer-dot"></span>Local execution · PostgreSQL audit trail</span><span>{data ? `Updated ${shortTime(data.generatedAt)} CT · refreshes every 15s` : 'Waiting for account data'}</span></footer>
+    </main>
+  </div>
+</div>
+
+<dialog bind:this={dialog} onclose={() => { confirmation = null; actionError = ''; }} oncancel={event => { if (busy) event.preventDefault(); }}>
+  {#if confirmation}<form onsubmit={event => { event.preventDefault(); execute(); }}><div class="modal-heading"><span class="badge green">PAPER ACCOUNT</span><button type="button" class="icon-button" aria-label="Close confirmation" disabled={busy} onclick={() => dialog.close()}><Icon name="close"/></button></div><h2>{confirmTitles[confirmation.action]}</h2><p class="modal-description">{confirmDetails[confirmation.action]}</p>
+    {#if confirmation.action === 'order'}<div class="form-grid"><label>Symbol<select bind:value={orderSymbol}>{#each data?.symbols ?? ['QQQ'] as symbol}<option>{symbol}</option>{/each}</select></label><label>Action<select bind:value={orderAction}><option value="BUY">Buy</option><option value="SELL">Sell</option><option value="REDUCE_POSITION">Reduce position</option></select></label><label>Shares<input type="number" min="1" step="1" required bind:value={orderQty}/></label><label>Order type<select bind:value={orderType}><option value="limit">Limit · DAY</option><option value="market">Market · DAY</option></select></label>{#if orderType === 'limit'}<label class="col-span-2">Limit price (USD)<input type="text" inputmode="decimal" placeholder="Enter your chosen limit" required bind:value={limitPrice}/></label>{/if}<label class="col-span-2">Reason<input required maxlength="1000" bind:value={reason}/></label></div><div class="order-note"><Icon name="info" size={18}/><span>{orderType === 'market' ? 'Market orders have no guaranteed execution price.' : 'A limit order may remain open or only partially fill.'} Maximum order value: {money(data.risk.MAX_ORDER_VALUE)}.</span></div>
+    {:else if confirmation.action === 'retry'}<pre>{JSON.stringify(pendingOrder?.body, null, 2)}</pre>
+    {:else if confirmation.symbol}<div class="order-review"><span>{confirmation.symbol}</span><strong>{confirmation.qty ? `${number(confirmation.qty)} shares` : 'Working order'}</strong></div>{/if}
+    {#if actionError}<div class="banner error mt-4" role="alert"><p>{actionError}</p></div>{/if}
+    <div class="modal-actions"><button type="button" class="button secondary" disabled={busy} onclick={() => dialog.close()}>Go back</button><button type="submit" class="button" class:danger={confirmation.action === 'kill'} class:primary={confirmation.action !== 'kill'} disabled={busy}>{busy ? 'Processing…' : ['order','close'].includes(confirmation.action) ? 'Submit paper order' : confirmation.action === 'retry' ? 'Retry same signal ID' : 'Confirm'}</button></div>
+  </form>{/if}
+</dialog>

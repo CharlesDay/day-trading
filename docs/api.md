@@ -57,3 +57,9 @@ The displayed price is an example, not a recommendation or current quote. Obtain
 `id` is a caller-generated UUID and is the idempotency key. `action` is BUY, SELL, HOLD, REDUCE_POSITION or CLOSE_POSITION. `qty` is a positive integer except for HOLD/CLOSE_POSITION; CLOSE_POSITION derives the whole-share quantity from the current broker position. SELL and REDUCE_POSITION both reduce an existing long holding and cannot create a short. `orderType` defaults to market; limit requires a positive decimal string with at most two decimal places. Only DAY orders and regular market hours are supported. `reason` defaults to an explicit test label. Optional `timestamp` must be fresh; strategy identity/version and metadata are generated internally. Clients cannot supply their own portfolio, price or risk approvals.
 
 Use a fresh UUID for each genuinely new signal, and the same UUID when retrying the same request after a lost HTTP response. A duplicate signal returns its stored record; it does not execute again. Do not use new IDs to bypass an unknown submission.
+
+## Dashboard API
+
+The browser uses `/api/*` paths on the same origin. Existing unprefixed routes remain available for scripts and old links. `GET /api/dashboard` returns recent snapshots, orders, signals, controls, broker clock/quote, stream states and the first 100 journal trades. `GET /api/journal` returns the full derived FIFO journal for inspection and CSV export. `GET /api/audit/signals/:uuid` returns one signal's decisions, risk evaluations, order events and fills. Credentials and account IDs are omitted from dashboard responses.
+
+The dashboard is a static SvelteKit build served by the Node API. The UI is not allowed to bypass the paper-only engine, risk checks, or order idempotency. Same-origin browser requests are accepted; cross-origin requests are rejected. Localhost access is still required.

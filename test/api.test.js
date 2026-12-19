@@ -27,3 +27,11 @@ test('paper signal endpoint runs full pipeline and pagination rejects injection'
   assert.equal((await fetch(`${f.url}/orders?limit=NaN`)).status, 400);
   assert.equal((await fetch(`${f.url}/openapi.json`)).status, 200);
 });
+test('same-origin dashboard request works while cross-origin requests remain blocked', async t => {
+  const f = await api(t);
+  const same = await fetch(`${f.url}/api/dashboard`, { headers: { Origin: f.url, 'Sec-Fetch-Site': 'same-origin' } });
+  assert.equal(same.status, 200); const body = await same.json(); assert.equal(body.mode, 'paper');
+  assert.equal(body.journal.summary.account.completed, 0);
+  const foreign = await fetch(`${f.url}/api/dashboard`, { headers: { Origin: 'https://evil.example' } });
+  assert.equal(foreign.status, 403);
+});

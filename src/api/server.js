@@ -1,4 +1,7 @@
 import http from 'node:http';
+import { serveUi } from './static.js';
+import { createDashboard } from '../reporting/dashboard.js';
+import { buildJournal } from '../reporting/journal.js';
 import { randomUUID } from 'node:crypto';
 import Decimal from 'decimal.js';
 import { chicagoTime } from '../time.js';
@@ -15,6 +18,7 @@ async function jsonBody(req) {
   try { return JSON.parse(body || '{}'); } catch { fail('Invalid JSON'); }
 }
 export function createServer({ engine, store, broker, config, streams, logger }) {
+  const dashboard = createDashboard({ engine, store, broker, config, streams });
   const server = http.createServer(async (req, res) => {
     const requestId = randomUUID();
     const reply = (status, data) => {
@@ -23,13 +27,28 @@ export function createServer({ engine, store, broker, config, streams, logger })
     };
     try {
       if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(req.headers.host ?? '')) fail('Local Host header required', 403);
-      if (req.headers.origin || (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'none')) fail('Browser-origin requests are disabled', 403);
+      const expectedOrigin = `http://${req.headers.host}`;
+      if ((req.headers.origin && req.headers.origin !== expectedOrigin) ||
+        (req.headers['sec-fetch-site'] && !['none', 'same-origin'].includes(req.headers['sec-fetch-site']))) fail('Cross-origin requests are disabled', 403);
       const url = new URL(req.url, 'http://localhost');
-      const path = url.pathname;
+      const path = url.pathname.startsWith('/api/') ? url.pathname.slice(4) : url.pathname;
+      if (!url.pathname.startsWith('/api/') && await serveUi(req, res, path)) return;
       if (req.method === 'GET') {
         if (path === '/health') return reply(200, { status: 'alive' });
         if (path === '/openapi.json') return reply(200, openapi());
         const result = await engine.run(async () => {
+          if (path === '/dashboard') return dashboard();
+          if (path === '/journal') {
+            const positions = (await store.latestSnapshot('positions'))?.data ?? [];
+            return { journal: buildJournal(await store.journalData(), positions) };
+          }
+          if (path.startsWith('/audit/signals/')) {
+            const id = path.split('/').at(-1);
+            if (!/^[0-9a-f-]{36}$/i.test(id)) fail('Invalid signal ID');
+            const audit = await store.signalAudit(id);
+            if (!audit) fail('Signal not found', 404);
+            return { audit };
+          }
           if (path === '/ready') {
             await store.query('SELECT 1');
             const fresh = engine.lastReconciledAt && Date.now() - Date.parse(engine.lastReconciledAt) < Math.max(config.reconcileIntervalMs * 3, 60000);
@@ -105,7 +124,7 @@ export function createServer({ engine, store, broker, config, streams, logger })
   return server;
 }
 export function openapi() {
-  const reads = ['/health', '/ready', '/status', '/account', '/positions', '/orders', '/trades', '/signals', '/strategies',
+  const reads = ['/dashboard', '/journal', '/health', '/ready', '/status', '/account', '/positions', '/orders', '/trades', '/signals', '/strategies',
     '/performance', '/risk/status', '/clock', '/calendar', '/market/latest', '/market/bars', '/broker/orders',
     '/audit/decisions', '/audit/risk', '/audit/order-events', '/audit/events', '/audit/snapshots', '/audit/sessions'];
   const writes = ['/trading/start', '/trading/stop', '/trading/kill-switch', '/test/signals', '/positions/close', '/orders/cancel', '/reconcile'];

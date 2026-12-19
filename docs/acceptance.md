@@ -7,7 +7,7 @@ Verified December 18, 2026. **Phase 1 is not yet fully accepted:** actual Alpaca
 | Area | Evidence |
 | --- | --- |
 | JavaScript syntax | `npm run check` passed |
-| Mocked suite | `npm test`: 65 passed, zero failed/skipped; external networking blocked |
+| Mocked suite | `npm test`: 71 passed, zero failed/skipped; external networking blocked |
 | Real PostgreSQL | `npm run test:db`: seven integration subtests plus parent test passed on PostgreSQL 17 |
 | SQL migrations | Applied on real PostgreSQL; repeat application creates no duplicate migration |
 | Single executor | A second connection cannot acquire the lock or change the first executor's controls |
@@ -32,3 +32,5 @@ The PostgreSQL integration suite found and verified a fix for array-to-JSON seri
 - Verify actual Alpaca cancellation, rejection and partial-fill behavior when these states occur; automated tests currently simulate them.
 
 No live trading was activated or tested. No real brokerage order was submitted during implementation. Future phases remain unimplemented. The implementation deliberately limits Phase 1 to whole-share long-only unleveraged DAY equity orders; longer-term needs and operational limitations are documented in `architecture.md`.
+
+Dashboard verification: SvelteKit production build and Svelte source check passed; local browser and same-origin API checks are included in the updated verification run. Real market-hours paper order acceptance remains pending.

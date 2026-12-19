@@ -1,6 +1,6 @@
 # Nasdaq paper trading platform
 
-A single-repository JavaScript/Node.js modular monolith for Phase 1: controlled, auditable Alpaca paper trading. PostgreSQL is the only supporting service. No production strategy, AI, backtesting, cloud infrastructure, authentication, or frontend is included. SvelteKit is the intended UI framework when a UI phase is authorized.
+A single-repository JavaScript/Node.js modular monolith for Phase 1: controlled, auditable Alpaca paper trading. PostgreSQL is the only supporting service. No production strategy, AI, backtesting, cloud infrastructure, or authentication is included. The local dashboard is built with SvelteKit and Tailwind.
 
 **Implementation is available; Phase 1 brokerage acceptance is still pending real paper credentials and a market-hours round trip. Live order controls are deliberately unavailable.**
 
@@ -79,3 +79,13 @@ docs/          Architecture, operations, API and acceptance status
 ```
 
 [Architecture and trade-offs](docs/architecture.md) · [Verification and remaining acceptance](docs/acceptance.md)
+
+## Dashboard and one-command startup
+
+From the project folder, run **`npm start`** (or double-click `Start.command` on macOS). This checks Docker Desktop, creates `.env` from the example if missing, builds the SvelteKit/Tailwind dashboard, starts PostgreSQL and the Node engine, waits for container health, and opens [the local dashboard](http://127.0.0.1:3000). Alpaca paper keys already in `.env` are loaded by the engine. The dashboard runs from the same Node process and port as the management API; no extra web server or repo is needed.
+
+`npm stop` stops the containers while preserving PostgreSQL data. `npm run logs` follows engine logs. `npm run status` shows container status. `npm run ui:dev` starts Vite on 127.0.0.1:5173 for UI development after the backend is running; normal use only needs `npm start`. `npm run build` builds the static SvelteKit assets. For a changed `APP_PORT`, use that localhost port in the browser.
+
+The dashboard shows broker connection and market hours, cash/equity, positions, open orders, a recorded account-equity chart, signal/risk audit, and an FIFO trade journal. It refreshes every 15 seconds. The journal pairs fills into long-position cycles, reports realized P&L and win/loss outcomes only after a cycle closes, and separates platform-only from account-wide activity. Partial exits show realized P&L while the trade remains open. Unknown cost basis, inventory differences, fees, cash flows, and corporate actions are called out rather than estimated. `Export CSV` downloads the visible scope's complete journal rows.
+
+Paper controls are explicit: start/stop entries, emergency stop, cancel an open order, close a position, and submit a controlled test signal. Each order action opens a review dialog. A request with an uncertain browser response keeps its signal ID in local browser storage for an idempotent retry. The engine's risk checks and broker reconciliation remain authoritative. The dashboard is bound to localhost and has no authentication; do not expose port 3000 publicly.
