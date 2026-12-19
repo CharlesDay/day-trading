@@ -20,7 +20,8 @@ export function createPaperAcceptance({ engine, store, broker, config }) {
         const clockAge = now - Date.parse(clock.timestamp);
         const priceAge = now - Date.parse(market.timestamp);
         const estimate = Number(market.price) * 1.02;
-        add('acceptance_needed', !existing.verified, 'The account already has a verified paper round trip.');
+        add('acceptance_needed', !existing.verified, existing.verified ?
+          'The account already has a verified paper round trip.' : 'This account still needs a verified one-share paper buy and close.');
         add('broker_account_active', account.status === 'ACTIVE' && !account.blocked, 'Paper brokerage account must be active and unrestricted.');
         add('market_open', clock.open && clockAge >= -5000 && clockAge < 30000, 'Wait for a current regular-session broker clock.');
         add('account_empty', positions.length === 0, 'Use a dedicated empty paper account; all positions must be flat.');

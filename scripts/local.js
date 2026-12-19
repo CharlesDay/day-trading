@@ -18,7 +18,7 @@ try {
   }
   loadEnvFile('.env');
   if (spawnSync('docker', ['--version'], { stdio: 'ignore' }).status !== 0) throw new Error('Install Docker Desktop, then run npm start again.');
-  if (action !== 'start') { await run('docker', ['compose', ...(action === 'logs' ? ['logs', '-f', 'trading-engine'] : [action === 'status' ? 'ps' : 'stop'])]); }
+  if (action !== 'start') { await run('docker', ['compose', '--profile', 'alerts', ...(action === 'logs' ? ['logs', '-f', 'trading-engine'] : [action === 'status' ? 'ps' : 'stop'])]); }
   else {
     if (spawnSync('docker', ['info'], { stdio: 'ignore' }).status !== 0) {
       if (process.platform !== 'darwin') throw new Error('Start Docker, then run npm start again.');
@@ -30,6 +30,8 @@ try {
     console.log('Building dashboard and starting the local platform…');
     await run('docker', ['compose', 'up', '-d', '--wait', 'postgres']);
     await run('docker', ['compose', 'up', '-d', '--build', '--force-recreate', '--no-deps', '--wait', 'trading-engine']);
+    if (process.env.ALERT_WEBHOOK_URL?.trim()) await run('docker', ['compose', '--profile', 'alerts', 'up', '-d', '--force-recreate', '--no-deps', 'watchdog']);
+    else await run('docker', ['compose', '--profile', 'alerts', 'stop', 'watchdog']);
     const port = process.env.APP_PORT ?? '3000';
     if (!/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65535) throw new Error('Invalid APP_PORT');
     const url = `http://127.0.0.1:${port}`;

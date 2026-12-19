@@ -35,16 +35,21 @@ test('PostgreSQL migrations, executor exclusion, audit persistence and restart r
     const row = { version: 2, values: { symbol: 'SPY' } };
     const entry = { row, kind: 'deadline', barAt: '2026-12-18T15:00:00Z',
       decision: { action: 'BUY', reason: 'test' }, outcome: 'observed',
-      observedFill: { at: '2026-12-18T15:00:02Z', price: 100, quantity: 2 } };
+      observedFill: { at: '2026-12-18T15:00:02Z', price: 100, quantity: 2,
+        quote: { bid: 99.9, ask: 100.2, timestamp: '2026-12-18T15:00:02Z' } } };
     await runner.record(entry); await runner.record(entry);
     assert.equal(Number((await runner.observationPosition(2)).quantity), 2);
     await runner.record({ row, kind: 'deadline', barAt: '2026-12-18T15:05:00Z',
       decision: { action: 'CLOSE_POSITION', reason: 'test' }, outcome: 'observed',
-      observedFill: { at: '2026-12-18T15:05:02Z', price: 103, quantity: 2 } });
+      observedFill: { at: '2026-12-18T15:05:02Z', price: 103, quantity: 2,
+        quote: { bid: 102.8, ask: 103.1, timestamp: '2026-12-18T15:05:02Z' } } });
     const status = await runner.observationStatus(2);
     assert.equal(status.completed, 1);
     assert.equal(status.wins, 1);
     assert.equal(status.realizedPnl, 6);
+    assert.equal(status.spreadPriced, 1);
+    assert.equal(status.spreadPnl, 5.2);
+    assert.equal(status.passiveHoldPnl, 6);
     assert.equal(status.open, null);
     assert.equal(status.trades.length, 1);
   });
@@ -75,12 +80,21 @@ test('PostgreSQL migrations, executor exclusion, audit persistence and restart r
     assert.equal(incidents.length, 1);
     assert.equal(incidents[0].observations, 2);
     assert.equal(incidents[0].resolved_at, null);
+    assert.equal((await store.pendingIncidentNotifications())[0].code, 'broker_stale');
+    await store.markIncidentNotified(incidents[0].id, 'opened');
     await store.recordOperationAlerts([], '2026-12-19T15:01:00Z');
     incidents = await store.operationIncidents();
     assert.ok(incidents[0].resolved_at);
+    assert.equal((await store.pendingIncidentNotifications())[0].id, incidents[0].id);
+    await store.markIncidentNotified(incidents[0].id, 'resolved');
+    assert.equal((await store.pendingIncidentNotifications()).length, 0);
+    await store.recordOperationAlerts([alert], '2026-12-19T15:01:30Z');
+    await store.recordOperationAlerts([], '2026-12-19T15:01:45Z');
+    assert.equal((await store.pendingIncidentNotifications(5, '2026-12-19T15:02:00Z')).length, 0);
+    assert.equal((await store.pendingIncidentNotifications(5, '2026-12-19T15:01:00Z')).length, 1);
     await store.recordOperationAlerts([alert], '2026-12-19T15:02:00Z');
     incidents = await store.operationIncidents();
-    assert.equal(incidents.length, 2);
+    assert.equal(incidents.length, 3);
     assert.equal(incidents.filter(row => row.resolved_at === null).length, 1);
   });
   await t.test('second executor cannot acquire ownership', async () => {

@@ -17,6 +17,7 @@ services:
   trading-engine:
     restart: unless-stopped
     build: .
+    image: day-trading-app:local
     init: true
     env_file:
       - .env
@@ -40,6 +41,16 @@ services:
       timeout: 5s
       retries: 3
     stop_grace_period: 30s
+  watchdog:
+    profiles: [alerts]
+    image: day-trading-app:local
+    command: ["node", "scripts/watchdog.js"]
+    environment:
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+    depends_on:
+      trading-engine:
+        condition: service_started
+    restart: unless-stopped
 volumes:
   postgres-data:
   chatgpt-auth:

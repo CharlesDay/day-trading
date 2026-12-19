@@ -6,7 +6,7 @@ import { validateRunnerValues } from '../src/strategy/parameter-rules.js';
 const start = Date.parse('2026-12-18T15:00:00Z');
 const closes = [10, 9, 8, 12];
 const minuteBars = closes.flatMap((close, group) => Array.from({ length: 5 }, (_, minute) => ({
-  timestamp: new Date(start + (group * 5 + minute) * 60000).toISOString(), close: String(close),
+  timestamp: new Date(start + (group * 5 + minute) * 60000).toISOString(), close: String(close), source: 'stream',
 })));
 const values = validateRunnerValues({ shortWindow: 2, longWindow: 3, maxNotionalUsd: 800 });
 
@@ -72,9 +72,11 @@ test('minute history uses only the active feed and one-minute timeframe', async 
   runner.store.query = async (query, values) => {
     assert.match(query, /data->>'timeframe'='1Min'/);
     parameters = values;
-    return { rows: [{ data: { symbol: 'SPY', feed: 'sip' } }] };
+    return { rows: [{ data: { symbol: 'SPY', feed: 'sip',
+      timestamp: new Date(start + 19 * 60000).toISOString(), close: '100' } }] };
   };
-  assert.equal((await runner.minuteBars('SPY')).length, 1);
+  runner.broker.bars = async () => ({ bars: [], nextPageToken: null });
+  assert.equal((await runner.minuteBars('SPY', start + 20 * 60000)).length, 1);
   assert.deepEqual(parameters, ['SPY', 'sip']);
 });
 
@@ -127,4 +129,23 @@ test('observe mode uses its virtual position even if brokerage inventory differs
   assert.equal(result.outcome, 'observed');
   assert.equal(records[0].observedFill.quantity, 2);
   assert.equal(signals.length, 0);
+});
+
+test('paper mode holds a signal when the latest candle includes backfilled minutes', async () => {
+  const { runner, signals } = setup('paper');
+  runner.minuteBars = async () => minuteBars.map((bar, index) => index === 18 ? { ...bar, source: 'historical' } : bar);
+  const result = await runner.tick();
+  assert.equal(result.action, 'HOLD');
+  assert.match(result.reason, /backfilled/);
+  assert.equal(signals.length, 0);
+});
+
+test('observation captures fresh bid and ask alongside its trade estimate', async () => {
+  const { runner, broker, records } = setup('observe');
+  broker.quote = async () => ({ symbol: 'SPY', bid: '99.98', ask: '100.02',
+    timestamp: new Date(start + 20 * 60000 + 3000).toISOString(), feed: 'iex' });
+  runner.config.feed = 'iex';
+  await runner.tick();
+  assert.deepEqual(records[0].observedFill.quote, { bid: 99.98, ask: 100.02,
+    timestamp: new Date(start + 20 * 60000 + 3000).toISOString() });
 });

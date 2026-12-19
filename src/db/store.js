@@ -96,6 +96,19 @@ export class Store {
       resolved_at,observations FROM operation_incidents WHERE mode=$1
       ORDER BY first_seen_at DESC,id DESC LIMIT $2`, [this.mode, limit])).rows;
   }
+  async pendingIncidentNotifications(limit = 5, since = new Date(0).toISOString()) {
+    return (await this.query(`SELECT id,code,severity,first_seen_at,resolved_at,opened_notified_at
+      FROM operation_incidents WHERE mode=$1 AND severity='critical' AND
+      (opened_notified_at IS NULL OR
+       (resolved_at IS NOT NULL AND resolved_notified_at IS NULL))
+      AND (resolved_at IS NULL OR opened_notified_at IS NOT NULL OR first_seen_at >= $3::timestamptz)
+      ORDER BY first_seen_at ASC,id ASC LIMIT $2`, [this.mode, limit, since])).rows;
+  }
+  async markIncidentNotified(id, event) {
+    if (!['opened', 'resolved'].includes(event)) throw new Error('Unknown incident notification event');
+    const column = event === 'opened' ? 'opened_notified_at' : 'resolved_notified_at';
+    await this.query(`UPDATE operation_incidents SET ${column}=now() WHERE id=$1 AND mode=$2 AND ${column} IS NULL`, [id, this.mode]);
+  }
   async list(name, limit = 100, offset = 0) {
     const direct = new Set(['signals', 'orders', 'fills', 'snapshots', 'market_data', 'events', 'sessions']);
     const linked = new Set(['decisions', 'risk_evaluations', 'order_events']);

@@ -44,6 +44,14 @@ export function loadConfig(env = process.env) {
   if (!symbols.length || symbols.some(s => !/^[A-Z][A-Z0-9.]{0,9}$/.test(s))) throw new Error('Invalid SYMBOLS');
   const feed = env.MARKET_DATA_FEED ?? 'iex';
   if (!['iex', 'sip'].includes(feed)) throw new Error('Feed must be iex or sip');
+  let alertWebhookUrl = null;
+  if (env.ALERT_WEBHOOK_URL?.trim()) {
+    try {
+      const parsed = new URL(env.ALERT_WEBHOOK_URL.trim());
+      if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.hash) throw new Error('Invalid webhook');
+      alertWebhookUrl = parsed.href;
+    } catch { throw new Error('ALERT_WEBHOOK_URL must be an HTTPS URL without credentials or a fragment'); }
+  }
   const timeframe = env.BAR_TIMEFRAME ?? '1Min';
   if (!/^(?:[1-9]|[1-5][0-9])Min$|^(?:[1-9]|1[0-9]|2[0-3])Hour$|^1Day$/.test(timeframe)) throw new Error('Invalid candle interval');
   const host = env.HOST ?? '127.0.0.1';
@@ -52,7 +60,7 @@ export function loadConfig(env = process.env) {
   }
   const port = positive(env, 'PORT', 3000);
   if (!Number.isInteger(port) || port > 65535) throw new Error('Invalid PORT');
-  return Object.freeze({ mode, key, secret, paperStrategyEnabled, newsPaperExecutionEnabled,
+  return Object.freeze({ mode, key, secret, paperStrategyEnabled, newsPaperExecutionEnabled, alertWebhookUrl,
     openaiKey: env.OPENAI_API_KEY?.trim() || null,
     liveView: liveViewKey ? { key: liveViewKey, secret: liveViewSecret } : null, risk, symbols: [...new Set(symbols)], feed, timeframe, host, port,
     databaseUrl: env.DATABASE_URL ?? 'postgres://trading:local_only@localhost:5432/trading',

@@ -74,6 +74,8 @@ New runner replay, search and walk-forward records include `dataset.quality` wit
 
 New runner research runs also use the Alpaca calendar to exclude bars after an early close and schedule forced exits five minutes before that close. Older saved runs retain their original model version and results. Observe-mode trade estimates are separate from actual brokerage fills and account performance.
 
+`GET /strategy/runner` now also returns `observation.spreadPnl`, `spreadPriced`, `passiveHoldPnl` and `dataRecovery`. Spread-aware results count only completed virtual trades with fresh bid/ask quotes at both ends. Paper decisions require a complete latest candle from live stream bars even when older warmup bars were recovered from historical data.
+
 ## Controlled input
 
 ```json

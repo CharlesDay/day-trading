@@ -10,6 +10,7 @@ import { createStreams } from './market/streams.js';
 import { createServer } from './api/server.js';
 import { ParameterRunner } from './strategy/parameter-runner.js';
 import { createOperationalMonitor } from './operations/monitor.js';
+import { createAlertWebhook } from './operations/webhook.js';
 let config;
 const log = (level, data) => console.log(JSON.stringify({ timestamp: new Date().toISOString(), level, mode: config?.mode ?? 'starting', ...data }));
 const logger = { info: data => log('info', data), error: data => log('error', data) };
@@ -50,7 +51,8 @@ try {
   const runner = new ParameterRunner({ engine, store, broker, config, logger });
   client.on('error', () => { engine.reconciled = false; shutdown('database_connection_lost', 1); });
   streams = createStreams({ config, engine, store, logger });
-  const operationsMonitor = createOperationalMonitor({ engine, store, broker, runner, config, streams });
+  const operationsMonitor = createOperationalMonitor({ engine, store, broker, runner, config, streams,
+    notifier: createAlertWebhook(config.alertWebhookUrl), logger });
   if (config.key) {
     try { await engine.initialize(); } catch { logger.error({ event: 'startup_reconciliation_failed', ready: false }); }
     streams.start();

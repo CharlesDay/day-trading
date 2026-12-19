@@ -75,6 +75,10 @@ export class AlpacaBroker {
     const { trade } = await this.request(`/v2/stocks/${encodeURIComponent(symbol)}/trades/latest?feed=${this.config.feed}`, { data: true });
     return { symbol, price: decimal(trade.p), timestamp: trade.t, feed: this.config.feed };
   }
+  async quote(symbol) {
+    const { quote } = await this.request(`/v2/stocks/${encodeURIComponent(symbol)}/quotes/latest?feed=${this.config.feed}`, { data: true });
+    return { symbol, bid: decimal(quote.bp), ask: decimal(quote.ap), timestamp: quote.t, feed: this.config.feed };
+  }
   async bars(symbol, { start, end, timeframe = this.config.timeframe, pageToken, feed = this.config.feed, adjustment = 'raw' } = {}) {
     if (!['iex', 'sip'].includes(feed) || !['raw', 'split', 'all'].includes(adjustment)) throw new Error('Invalid historical feed or adjustment');
     const query = new URLSearchParams({ symbols: symbol, timeframe, feed, adjustment, sort: 'asc', limit: '1000',

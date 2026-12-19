@@ -3,6 +3,7 @@ import { completedFiveMinuteBars, evaluateRunner, marketTime, runnerDefaults, va
 import { tradingDayStart } from '../time.js';
 import { createPaperAcceptance } from '../acceptance/paper.js';
 import { clockSessionClose, sessionExitMinute } from './runner-session.js';
+import { liveCompletedCandle, recoverRunnerBars } from './runner-backfill.js';
 
 export const runnerDescriptor = Object.freeze({ id: 'parameter-sma-intraday', version: '1.1.0', timeframe: '5Min' });
 const STATES = new Set(['off', 'observe', 'paper']);
@@ -19,6 +20,8 @@ export class ParameterRunner {
   constructor({ engine, store, broker, config, acceptance = null, logger = console, now = () => Date.now() }) {
     Object.assign(this, { engine, store, broker, config, logger, now });
     this.acceptance = acceptance ?? createPaperAcceptance({ engine, store, broker, config });
+    this.recoveryCache = {};
+    this.recoveryStatus = null;
   }
   async row() {
     const result = await this.store.query('SELECT * FROM parameter_runner WHERE mode=$1', ['paper']);
@@ -35,23 +38,36 @@ export class ParameterRunner {
     return Number(result.rows[0].qty);
   }
   async observationPosition(version) {
-    const result = await this.store.query(`SELECT quantity,entry_price,entry_at FROM parameter_runner_observation_trades
+    const result = await this.store.query(`SELECT quantity,entry_price,entry_at,entry_bid,entry_ask FROM parameter_runner_observation_trades
       WHERE version=$1 AND exit_at IS NULL ORDER BY id DESC LIMIT 1`, [version]);
     return result.rows[0] ?? null;
   }
   async observationStatus(version) {
-    const result = await this.store.query(`SELECT id,symbol,entry_at,entry_price,quantity,exit_at,exit_price,pnl
+    const result = await this.store.query(`SELECT id,symbol,entry_at,entry_price,entry_bid,entry_ask,quantity,
+      exit_at,exit_price,exit_bid,exit_ask,pnl,spread_pnl
       FROM parameter_runner_observation_trades WHERE version=$1 ORDER BY id DESC LIMIT 30`, [version]);
     const position = await this.observationPosition(version);
     const totals = await this.store.query(`SELECT count(*) FILTER (WHERE exit_at IS NOT NULL)::int AS completed,
       count(*) FILTER (WHERE pnl > 0)::int AS wins,
       count(*) FILTER (WHERE pnl < 0)::int AS losses,
-      COALESCE(sum(pnl),0) AS realized_pnl
+      COALESCE(sum(pnl),0) AS realized_pnl,
+      count(*) FILTER (WHERE spread_pnl IS NOT NULL)::int AS spread_priced,
+      COALESCE(sum(spread_pnl),0) AS spread_pnl
       FROM parameter_runner_observation_trades WHERE version=$1`, [version]);
+    const firstTrade = await this.store.query(`SELECT entry_price,quantity FROM
+      parameter_runner_observation_trades WHERE version=$1 AND exit_at IS NOT NULL
+      ORDER BY entry_at ASC,id ASC LIMIT 1`, [version]);
+    const lastTrade = await this.store.query(`SELECT exit_price FROM
+      parameter_runner_observation_trades WHERE version=$1 AND exit_at IS NOT NULL
+      ORDER BY exit_at DESC,id DESC LIMIT 1`, [version]);
     const total = totals.rows[0];
+    const first = firstTrade.rows[0], last = lastTrade.rows[0];
     return { version, open: position,
       completed: Number(total.completed), wins: Number(total.wins), losses: Number(total.losses),
-      realizedPnl: Number(total.realized_pnl), trades: result.rows };
+      realizedPnl: Number(total.realized_pnl), spreadPriced: Number(total.spread_priced),
+      spreadPnl: Number(total.spread_pnl),
+      passiveHoldPnl: first && last ? Math.round((Number(last.exit_price) - Number(first.entry_price)) * Number(first.quantity) * 100) / 100 : null,
+      trades: result.rows };
   }
   async status() {
     const row = await this.row();
@@ -61,7 +77,7 @@ export class ParameterRunner {
     return { descriptor: runnerDescriptor, state: row.state, version: row.version, values: row.values,
       lastBarAt: row.last_bar_at, updatedAt: row.updated_at, recent: recent.rows,
       symbolSubscribed: this.config.symbols.includes(row.values.symbol), paperStrategyEnabled: this.config.paperStrategyEnabled,
-      paperAcceptance, observation: await this.observationStatus(row.version),
+      paperAcceptance, observation: await this.observationStatus(row.version), dataRecovery: this.recoveryStatus,
       tradingEnabled: (await this.store.state()).enabled };
   }
   async configure({ values, state }) {
@@ -87,12 +103,15 @@ export class ParameterRunner {
     await this.store.event('parameter_runner_configured', { version: updated.version, state, values: validated });
     return { state: updated.state, version: updated.version, values: updated.values, updatedAt: updated.updated_at };
   }
-  async minuteBars(symbol) {
+  async minuteBars(symbol, now = this.now()) {
     const result = await this.store.query(`SELECT data FROM market_data WHERE mode='paper' AND kind='bar'
       AND created_at > now()-interval '2 days' AND data->>'symbol'=$1
       AND data->>'feed'=$2 AND data->>'timeframe'='1Min'
       ORDER BY created_at DESC LIMIT 1200`, [symbol, this.config.feed]);
-    return result.rows.map(row => row.data);
+    const recovered = await recoverRunnerBars({ stored: result.rows.map(row => row.data), broker: this.broker,
+      symbol, feed: this.config.feed, now, cache: this.recoveryCache });
+    this.recoveryStatus = recovered.status;
+    return recovered.bars;
   }
   async record({ row, kind, barAt, decision, outcome, signal = null, detail = {}, observedFill = null }) {
     await this.store.transaction(async () => {
@@ -110,14 +129,19 @@ export class ParameterRunner {
         const id = inserted.rows[0].id;
         if (decision.action === 'BUY') {
           await this.store.query(`INSERT INTO parameter_runner_observation_trades
-            (version,symbol,entry_at,entry_price,quantity,entry_evaluation_id)
-            VALUES($1,$2,$3,$4,$5,$6)`,
-          [row.version, row.values.symbol, observedFill.at, observedFill.price, observedFill.quantity, id]);
+            (version,symbol,entry_at,entry_price,quantity,entry_evaluation_id,entry_bid,entry_ask,entry_quote_at)
+            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+          [row.version, row.values.symbol, observedFill.at, observedFill.price, observedFill.quantity, id,
+            observedFill.quote?.bid ?? null, observedFill.quote?.ask ?? null, observedFill.quote?.timestamp ?? null]);
         } else if (decision.action === 'CLOSE_POSITION') {
           const closed = await this.store.query(`UPDATE parameter_runner_observation_trades SET
-            exit_at=$1,exit_price=$2,pnl=($2-entry_price)*quantity,exit_evaluation_id=$3
+            exit_at=$1,exit_price=$2,pnl=($2-entry_price)*quantity,exit_evaluation_id=$3,
+            exit_bid=$5,exit_ask=$6,exit_quote_at=$7,
+            spread_pnl=CASE WHEN entry_ask IS NOT NULL AND $5::numeric IS NOT NULL
+              THEN ($5::numeric-entry_ask)*quantity ELSE NULL END
             WHERE version=$4 AND exit_at IS NULL RETURNING id`,
-          [observedFill.at, observedFill.price, id, row.version]);
+          [observedFill.at, observedFill.price, id, row.version,
+            observedFill.quote?.bid ?? null, observedFill.quote?.ask ?? null, observedFill.quote?.timestamp ?? null]);
           if (closed.rows.length !== 1) throw new Error('Observation position could not be closed consistently');
         }
       }
@@ -138,12 +162,23 @@ export class ParameterRunner {
         if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(age) || age < -5000 || age > 90000) {
           throw new Error('Latest price is invalid or stale for observation');
         }
-        const quantity = decision.action === 'BUY' ? Math.floor(row.values.maxNotionalUsd / (price * 1.02)) : owned;
+        let quote = null;
+        try {
+          const current = await this.broker.quote(row.values.symbol);
+          const bid = Number(current.bid), ask = Number(current.ask);
+          const quoteAge = this.now() - Date.parse(current.timestamp);
+          if (bid > 0 && ask >= bid && Number.isFinite(ask) && Number.isFinite(quoteAge) &&
+            quoteAge >= -5000 && quoteAge <= 90000 && current.feed === this.config.feed) {
+            quote = { bid, ask, timestamp: current.timestamp };
+          }
+        } catch { /* Keep the trade estimate, but omit spread-aware P&L. */ }
+        if (!quote) detail.quoteUnavailable = 'Fresh bid/ask unavailable; spread-aware result omitted';
+        const quantity = decision.action === 'BUY' ? Math.floor(row.values.maxNotionalUsd / ((quote?.ask ?? price) * 1.02)) : owned;
         if (!Number.isSafeInteger(quantity) || quantity < 1) {
           decision = { action: 'HOLD', reason: 'Observation budget cannot buy one whole share at the latest price' };
           outcome = 'held';
         } else {
-          observedFill = { at: new Date(this.now()).toISOString(), price, quantity };
+          observedFill = { at: new Date(this.now()).toISOString(), price, quantity, quote };
           detail.observedFill = observedFill;
         }
       } catch (error) {
@@ -220,12 +255,16 @@ export class ParameterRunner {
       }
     }
     if (local.minute >= exitMinute) return;
-    const bars = completedFiveMinuteBars(await this.minuteBars(row.values.symbol), timestamp);
+    const rawBars = await this.minuteBars(row.values.symbol, timestamp);
+    const bars = completedFiveMinuteBars(rawBars, timestamp);
     const last = bars.at(-1);
     if (!last || Date.parse(last.timestamp) <= (row.last_bar_at ? Date.parse(row.last_bar_at) : 0)) return;
     let decision;
     if (timestamp - Date.parse(last.timestamp) > 90000) decision = { action: 'HOLD', reason: 'Completed candle is stale; skipped' };
     else if (conflict) decision = { action: 'HOLD', reason: 'Runner-owned quantity differs from broker position; review before trading' };
+    else if (row.state === 'paper' && !liveCompletedCandle(last, rawBars.filter(bar => bar.source === 'stream'))) {
+      decision = { action: 'HOLD', reason: 'Latest candle was backfilled or stream bars are incomplete; paper entry held' };
+    }
     else decision = evaluateRunner(bars, row.values, owned);
     if (decision.action === 'BUY' && marketTime(last.timestamp).minute >= exitMinute) {
       decision = { action: 'HOLD', reason: 'Entry is too close to the session exit' };

@@ -34,6 +34,15 @@ test('market data feed, timeframe and pagination are forwarded', async () => {
   } });
   const result = await broker.bars('QQQ', { pageToken: 'next' }); assert.equal(result.bars[0].close, '2'); assert.equal(result.nextPageToken, 'more');
 });
+test('latest quote returns bid and ask from the configured feed', async () => {
+  const broker = new AlpacaBroker(cfg(), { fetchImpl: async url => {
+    const u = new URL(url); assert.match(u.pathname, /\/v2\/stocks\/SPY\/quotes\/latest$/);
+    assert.equal(u.searchParams.get('feed'), 'iex');
+    return Response.json({ quote: { bp: 100.01, ap: 100.03, t: '2026-12-18T15:20:00Z' } });
+  } });
+  assert.deepEqual(await broker.quote('SPY'), { symbol: 'SPY', bid: '100.01', ask: '100.03',
+    timestamp: '2026-12-18T15:20:00Z', feed: 'iex' });
+});
 test('adapter refuses truncated open orders and endpoint/mode mismatch', async () => {
   const broker = new AlpacaBroker(cfg(), { fetchImpl: async () => Response.json(Array(500).fill(rawOrder)) });
   await assert.rejects(broker.orders(), /limit reached/);
