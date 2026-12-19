@@ -19,7 +19,7 @@ The management API is at `http://127.0.0.1:3000`. PostgreSQL is published only t
 
 With blank credentials the application starts in an explicit degraded state: `/health` is 200, `/ready` is 503, trading stays stopped, and no brokerage connections are made. With valid credentials it reconciles and connects streams, but **still starts stopped**. Migrations run automatically while holding the executor lock.
 
-Get paper keys from Alpaca's Trading Dashboard in **Paper Trading** mode. Set only `ALPACA_PAPER_KEY` and `ALPACA_PAPER_SECRET` for this phase. Resetting a paper account may require new keys; changing account IDs requires a separate database to keep history isolated. See [Alpaca paper trading](https://docs.alpaca.markets/us/docs/paper-trading).
+Get paper keys from Alpaca's Trading Dashboard in **Paper Trading** mode. Set `ALPACA_PAPER_KEY` and `ALPACA_PAPER_SECRET` for paper trading. Live keys are separate and optional until you connect the live account. Resetting a paper account may require new keys; changing account IDs requires a separate database to keep history isolated. See [Alpaca paper trading](https://docs.alpaca.markets/us/docs/paper-trading).
 
 ```sh
 npm ci
@@ -92,8 +92,18 @@ Paper controls are explicit: start/stop entries, emergency stop, cancel an open 
 
 ### Viewing a live Alpaca account
 
-The top bar now switches between **Paper** and **Live** account views. Live is strictly read-only: it shows current equity, cash, positions, and open orders, with no live order controls. Add separate `ALPACA_LIVE_KEY` and `ALPACA_LIVE_SECRET` to the ignored `.env` file after opening a live Alpaca brokerage account, then run `npm start`. Leave `TRADING_MODE=paper` and `LIVE_TRADING_ENABLED=false`. Never paste keys into chat or commit `.env`. The live view does not activate real-money trading or route strategy signals to the live account. Paper data and audit history stay separate.
+The top bar lets you view **Paper** or **Live** accounts. In the account overview, click **Make live active** or **Make paper active** to change the engine's active account. The app stops entries, reconciles the current account, checks the target account, saves the choice, and restarts. Open or unresolved orders on either side block a switch. Existing positions remain in their original account. The active mode persists in PostgreSQL and appears in the top bar. Live order submission and cancellation remain disabled in this phase; the live account is read-only even when active.
+
+To connect a live Alpaca brokerage account, put its distinct credentials in the ignored `.env` file at the project root:
+
+```dotenv
+ALPACA_LIVE_KEY=your_live_key
+ALPACA_LIVE_SECRET=your_live_secret
+LIVE_TRADING_ENABLED=true
+```
+
+Set all six `MAX_*` limits explicitly in `.env` before choosing **Make live active**: `MAX_ORDER_VALUE`, `MAX_POSITION_VALUE`, `MAX_PORTFOLIO_EXPOSURE`, `MAX_DAILY_LOSS`, `MAX_TRADES_PER_DAY`, and `MAX_DATA_AGE_SECONDS`. Restart with `npm start` after editing `.env`. Leave the paper credentials in their separate `ALPACA_PAPER_KEY` and `ALPACA_PAPER_SECRET` entries. Do not paste keys into chat or commit `.env`. The live gate only permits activation of the read-only environment; it does not turn on live orders. The UI's selected account overrides `TRADING_MODE` after the first startup. Paper and live audit data remain separate.
 
 ### Editing operating settings
 
-Open **Risk & controls → Edit settings** to change order, position, exposure, daily-loss, trade-count, and data-age limits. The same form edits allowed symbols, IEX/SIP feed, candle interval, and reconciliation interval. Settings are validated with the startup validator and saved in PostgreSQL for the paper environment. Saving stops new entries; run `npm start` to apply them. The risk screen shows pending changes, and entries cannot be re-enabled until restart. Saved values override the corresponding `.env` values at startup. `.env` remains the place for Alpaca credentials, database connection, process host/port, and the live-trading gate; those sensitive or process-level settings are intentionally unavailable in the browser. Shorting and leverage are unsupported in this phase.
+Open **Risk & controls → Edit settings** in the active account to change order, position, exposure, daily-loss, trade-count, and data-age limits. The same form edits allowed symbols, IEX/SIP feed, candle interval, and reconciliation interval. Settings are validated with the startup validator and saved in PostgreSQL for the active environment. Saving stops new entries; run `npm start` to apply them. The risk screen shows pending changes, and paper entries cannot be re-enabled until restart. Saved values override the corresponding `.env` values at startup. `.env` remains the place for Alpaca credentials, database connection, process host/port, and the live-trading gate; those sensitive or process-level settings are intentionally unavailable in the browser. Shorting and leverage are unsupported in this phase.

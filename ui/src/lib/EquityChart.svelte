@@ -1,5 +1,7 @@
 <script>
   import { money, shortTime } from './format.js';
+  import HelpTip from './HelpTip.svelte';
+  import { help } from './help.js';
   let { history = [] } = $props();
   let hours = $state(24);
   const points = $derived(history.filter(p => Date.parse(p.timestamp) >= Date.now() - hours * 3600000 && Number.isFinite(Number(p.equity))));
@@ -13,7 +15,7 @@
   const line = $derived(coords.map((p, i) => `${i ? 'L' : 'M'}${p[0]},${p[1]}`).join(' '));
 </script>
 <div class="flex items-center justify-between gap-4 mb-5">
-  <div><h2>Account equity</h2><p class="caption mt-1">Recorded snapshots · includes cash and unrealized P&amp;L</p></div>
+  <div><h2 class="inline-heading">Account equity<HelpTip text={help.chartRange}/></h2><p class="caption mt-1">Recorded snapshots · includes cash and unrealized P&amp;L</p></div>
   <div class="segmented" aria-label="Chart time range">{#each [1, 6, 24] as h}<button class:chosen={hours === h} onclick={() => hours = h}>{h === 24 ? '24H' : `${h}H`}</button>{/each}</div>
 </div>
 {#if points.length}

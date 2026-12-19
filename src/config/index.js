@@ -17,9 +17,9 @@ export function loadConfig(env = process.env) {
   if (!['paper', 'live'].includes(mode)) throw new Error('TRADING_MODE must be paper or live');
   if (env.ALPACA_BASE_URL || env.APCA_API_BASE_URL) throw new Error('Endpoint overrides are forbidden');
   const enabled = bool(env, 'LIVE_TRADING_ENABLED');
-  if (mode === 'paper' && enabled) throw new Error('Live enablement conflicts with paper mode');
-  if (mode === 'live' && (!enabled || env.NODE_ENV === 'test' || env.NODE_TEST_CONTEXT)) {
-    throw new Error('Live execution is disabled or running under a test runner');
+  if (mode === 'live' && !enabled) throw new Error('Set LIVE_TRADING_ENABLED=true in .env, then restart the app');
+  if (mode === 'live' && (env.NODE_ENV === 'test' || env.NODE_TEST_CONTEXT)) {
+    throw new Error('Live mode is unavailable under a test runner');
   }
   const key = env[mode === 'paper' ? 'ALPACA_PAPER_KEY' : 'ALPACA_LIVE_KEY'];
   const secret = env[mode === 'paper' ? 'ALPACA_PAPER_SECRET' : 'ALPACA_LIVE_SECRET'];

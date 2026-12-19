@@ -15,6 +15,7 @@ services:
       timeout: 3s
       retries: 10
   trading-engine:
+    restart: unless-stopped
     build: .
     init: true
     env_file:

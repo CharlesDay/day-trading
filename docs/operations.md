@@ -3,7 +3,7 @@
 ## Before starting
 
 1. Create/use a dedicated Alpaca paper account; copy paper API credentials into ignored `.env`.
-2. Keep `TRADING_MODE=paper` and `LIVE_TRADING_ENABLED=false`.
+2. Keep `TRADING_MODE=paper` and `LIVE_TRADING_ENABLED=false` for initial paper setup. The UI saves the active environment after startup.
 3. Start `docker compose up --build`. Confirm `/status` reports paper and stopped.
 4. Run `PAPER_INTEGRATION=true npm run test:paper` for read-only connectivity and data checks.
 5. Confirm `/ready`, `/clock`, `/risk/status`, `/positions` and `/broker/orders?status=open`. Review feed entitlement and limits.
@@ -86,3 +86,7 @@ docker compose exec -T postgres pg_dump -U trading trading > trading-backup.sql
 ```
 
 Treat the backup as private account history. `docker compose down` preserves the volume; `down -v` deletes it and is not a normal recovery step.
+
+## Switching the active account
+
+Put separate `ALPACA_LIVE_KEY` and `ALPACA_LIVE_SECRET` in the ignored `.env` file. Set `LIVE_TRADING_ENABLED=true` and all six `MAX_*` limits explicitly, then restart with `npm start`. In the dashboard, select **Live** to inspect that account and click **Make live active**. The engine stops entries, verifies the current and target accounts, and restarts in live mode. Use **Paper → Make paper active** to return. Open or unresolved orders block the switch. Existing positions stay in their original accounts. Live order controls remain disabled.

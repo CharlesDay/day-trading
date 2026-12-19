@@ -2,6 +2,7 @@ import http from 'node:http';
 import { serveUi } from './static.js';
 import { createDashboard } from '../reporting/dashboard.js';
 import { buildJournal } from '../reporting/journal.js';
+import { loadConfig } from '../config/index.js';
 import { editableValues, validateEditable, EDITABLE_KEYS } from '../config/editable.js';
 import { randomUUID } from 'node:crypto';
 import Decimal from 'decimal.js';
@@ -18,7 +19,7 @@ async function jsonBody(req) {
   }
   try { return JSON.parse(body || '{}'); } catch { fail('Invalid JSON'); }
 }
-export function createServer({ engine, store, broker, liveView = null, config, streams, logger }) {
+export function createServer({ engine, store, broker, liveView = null, paperView = null, onRestart = () => {}, config, streams, logger }) {
   const dashboard = createDashboard({ engine, store, broker, config, streams });
   const server = http.createServer(async (req, res) => {
     const requestId = randomUUID();
@@ -38,7 +39,8 @@ export function createServer({ engine, store, broker, liveView = null, config, s
         if (path === '/health') return reply(200, { status: 'alive' });
         if (path === '/openapi.json') return reply(200, openapi());
         const result = await engine.run(async () => {
-          if (path === '/settings') { const state = await store.state(); return { active: editableValues(config), saved: state.settings ?? {}, pendingRestart: Boolean(state.settingsPending), editableKeys: EDITABLE_KEYS, note: 'Changes apply after npm start. Credentials and trading mode stay in .env.' }; }
+          if (path === '/settings') { const state = await store.state(); return { active: editableValues(config), saved: state.settings ?? {}, pendingRestart: Boolean(state.settingsPending), editableKeys: EDITABLE_KEYS, note: 'Changes apply after npm start. Credentials stay in .env; use the account switch for the active mode.' }; }
+          if (path === '/paper/overview') return paperView ? { view: 'paper', snapshot: await paperView.snapshot() } : { view: 'paper', configured: false, snapshot: null };
           if (path === '/live/overview') return liveView ? { view: 'live', tradingEnabled: false, snapshot: await liveView.snapshot() } : { view: 'live', tradingEnabled: false, configured: false, snapshot: null };
           if (path === '/dashboard') return dashboard();
           if (path === '/journal') {
@@ -104,12 +106,33 @@ export function createServer({ engine, store, broker, liveView = null, config, s
       if (req.headers['x-local-action'] !== 'confirm') fail('Sensitive operations require X-Local-Action: confirm', 403);
       const body = await jsonBody(req);
       if (!body || Array.isArray(body) || typeof body !== 'object') fail('JSON object required');
-      if (config.mode !== 'paper' && !['/trading/stop', '/trading/kill-switch'].includes(path)) fail('Live operations unavailable in Phase 1', 403);
+      if (config.mode !== 'paper' && !['/trading/stop', '/trading/kill-switch', '/trading/environment'].includes(path)) fail('Live operations unavailable in Phase 1', 403);
       let data;
-      if (path === '/settings') {
-        if (config.mode !== 'paper') fail('Settings can only be edited while paper execution is selected', 403);
+      if (path === '/trading/environment') {
+        if (!['paper', 'live'].includes(body.mode)) fail('Choose paper or live');
+        if (body.mode === config.mode) data = { activeMode: config.mode, restartRequired: false };
+        else {
+          const target = body.mode === 'live' ? liveView : paperView;
+          if (!target) fail(`${body.mode} account credentials are not configured`);
+          loadConfig({ ...process.env, TRADING_MODE: body.mode });
+          await engine.control('stop');
+          data = await engine.run(async () => {
+            const current = await engine.reconcile();
+            if (current.openOrders.length || (await store.unresolved()).length) throw new Error('Resolve current open or unknown orders before switching accounts');
+            const selected = await target.snapshot();
+            if (selected.account.status !== 'ACTIVE' || selected.account.blocked) throw new Error('Target account is not active for trading');
+            if (selected.openOrders.length) throw new Error('Resolve target open orders before switching accounts');
+            await store.transaction(async () => {
+              await store.query('UPDATE environment_selection SET active_mode=$1,updated_at=now() WHERE id=1', [body.mode]);
+              await store.event('environment_switch', { from: config.mode, to: body.mode, positionsLeftBehind: current.positions.length });
+            });
+            return { activeMode: body.mode, restartRequired: true, tradingEnabled: false };
+          });
+          setTimeout(onRestart, 150).unref?.();
+        }
+      } else if (path === '/settings') {
         const state = await engine.control('stop');
-        const merged = validateEditable(body.values, process.env, state.settings ?? {});
+        const merged = validateEditable(body.values, { ...process.env, TRADING_MODE: config.mode }, state.settings ?? {});
         data = await engine.run(async () => { await store.setState({ settings: merged, settingsPending: true, enabled: false }); await store.event('settings_updated', { keys: Object.keys(body.values), restartRequired: true }); return { saved: merged, restartRequired: true, tradingEnabled: false }; });
       } else if (path === '/trading/start' || path === '/trading/stop') data = await engine.control(path.split('/').at(-1));
       else if (path === '/trading/kill-switch') {
@@ -132,10 +155,10 @@ export function createServer({ engine, store, broker, liveView = null, config, s
   return server;
 }
 export function openapi() {
-  const reads = ['/settings', '/live/overview', '/dashboard', '/journal', '/health', '/ready', '/status', '/account', '/positions', '/orders', '/trades', '/signals', '/strategies',
+  const reads = ['/settings', '/paper/overview', '/live/overview', '/dashboard', '/journal', '/health', '/ready', '/status', '/account', '/positions', '/orders', '/trades', '/signals', '/strategies',
     '/performance', '/risk/status', '/clock', '/calendar', '/market/latest', '/market/bars', '/broker/orders',
     '/audit/decisions', '/audit/risk', '/audit/order-events', '/audit/events', '/audit/snapshots', '/audit/sessions'];
-  const writes = ['/settings', '/trading/start', '/trading/stop', '/trading/kill-switch', '/test/signals', '/positions/close', '/orders/cancel', '/reconcile'];
+  const writes = ['/trading/environment', '/settings', '/trading/start', '/trading/stop', '/trading/kill-switch', '/test/signals', '/positions/close', '/orders/cancel', '/reconcile'];
   return { openapi: '3.1.0', info: { title: 'Local paper trading management API', version: '0.1.0' },
     servers: [{ url: 'http://127.0.0.1:3000' }],
     paths: Object.fromEntries([...reads.map(p => [p, { get: { responses: { 200: { description: 'Operational response including active mode' }, 503: { description: 'Dependency unavailable' } } } }]),

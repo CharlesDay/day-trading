@@ -28,7 +28,8 @@ try {
       if (!available) throw new Error('Docker is still starting. Run npm start when Docker is ready.');
     }
     console.log('Building dashboard and starting the local platform…');
-    await run('docker', ['compose', 'up', '-d', '--build', '--wait']);
+    await run('docker', ['compose', 'up', '-d', '--wait', 'postgres']);
+    await run('docker', ['compose', 'up', '-d', '--build', '--force-recreate', '--no-deps', '--wait', 'trading-engine']);
     const port = process.env.APP_PORT ?? '3000';
     if (!/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65535) throw new Error('Invalid APP_PORT');
     const url = `http://127.0.0.1:${port}`;

@@ -38,3 +38,5 @@ Dashboard verification: SvelteKit production build and Svelte source check passe
 Read-only live account view: implemented and tested with a mocked live endpoint. Actual live credentials/account were not provided, so no real-account data was accessed. The dashboard explicitly reports that the live account is not connected. Live order submission remains disabled.
 
 Operating settings editor: Svelte form and API verified locally. Automated tests cover allowed/forbidden keys, validation, pending-restart safety, and PostgreSQL persistence. No settings were changed in the user's paper account during UI verification.
+
+Active-account selection: UI, API, database persistence and restart path implemented. Unit tests cover missing live credentials, configuration gates, and read-only live snapshots; the SvelteKit check and production build pass. The running local app reports paper active and connected. A real live-account switch has not been exercised because live credentials and a live account were not supplied. Live order submission remains disabled.

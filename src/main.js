@@ -4,14 +4,14 @@ import { validateEditable } from './config/editable.js';
 import { migrate } from './db/migrate.js';
 import { Store } from './db/store.js';
 import { AlpacaBroker } from './broker/alpaca.js';
-import { createLiveView } from './broker/live-view.js';
+import { createLiveView, createPaperView } from './broker/live-view.js';
 import { Engine } from './engine/index.js';
 import { createStreams } from './market/streams.js';
 import { createServer } from './api/server.js';
-let config = loadConfig();
-const log = (level, data) => console.log(JSON.stringify({ timestamp: new Date().toISOString(), level, mode: config.mode, ...data }));
+let config;
+const log = (level, data) => console.log(JSON.stringify({ timestamp: new Date().toISOString(), level, mode: config?.mode ?? 'starting', ...data }));
 const logger = { info: data => log('info', data), error: data => log('error', data) };
-const client = new pg.Client({ connectionString: config.databaseUrl, connectionTimeoutMillis: 5000, statement_timeout: 15000 });
+const client = new pg.Client({ connectionString: process.env.DATABASE_URL ?? 'postgres://trading:local_only@localhost:5432/trading', connectionTimeoutMillis: 5000, statement_timeout: 15000 });
 let store; let streams; let server; let timer; let stopping = false;
 async function shutdown(signal, exitCode = 0) {
   if (stopping) return; stopping = true; clearInterval(timer);
@@ -24,16 +24,23 @@ async function shutdown(signal, exitCode = 0) {
     else await client.end();
   } catch { exitCode = 1; }
   clearTimeout(deadline); process.exitCode = exitCode;
+  if (signal === 'environment_switch') process.exit(exitCode);
 }
 let engine;
 try {
   await client.connect();
-  store = new Store(client, config.mode);
-  await store.acquire(migrate);
+  store = new Store(client, 'paper');
+  await store.acquire(async connection => {
+    await migrate(connection);
+    const selection = await connection.query('SELECT active_mode FROM environment_selection WHERE id=1');
+    const mode = selection.rows[0].active_mode;
+    config = loadConfig({ ...process.env, TRADING_MODE: mode });
+    store.mode = mode;
+  });
   const savedSettings = (await store.state()).settings ?? {};
   if (Object.keys(savedSettings).length) {
-    validateEditable(savedSettings);
-    config = loadConfig({ ...process.env, ...savedSettings });
+    validateEditable(savedSettings, { ...process.env, TRADING_MODE: store.mode });
+    config = loadConfig({ ...process.env, ...savedSettings, TRADING_MODE: store.mode });
     await store.setState({ settingsPending: false });
   }
   const broker = new AlpacaBroker(config);
@@ -50,7 +57,8 @@ try {
     reconciling = true;
     engine.initialize().catch(() => {}).finally(() => { reconciling = false; });
   }, config.reconcileIntervalMs);
-  server = createServer({ engine, store, broker, liveView: createLiveView(config), config, streams, logger });
+  server = createServer({ engine, store, broker, liveView: createLiveView(config), paperView: createPaperView(config),
+    onRestart: () => shutdown('environment_switch'), config, streams, logger });
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(config.port, config.host, resolve); });
   logger.info({ event: 'listening', host: config.host, port: config.port, tradingEnabled: false });
   process.on('SIGTERM', () => shutdown('SIGTERM'));

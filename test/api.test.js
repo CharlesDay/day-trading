@@ -53,3 +53,13 @@ test('settings are validated, persisted as pending and stop paper entries', asyn
   assert.equal(settings.saved.MAX_ORDER_VALUE, '250'); assert.equal(settings.pendingRestart, true);
   assert.equal((await f.store.state()).enabled, false);
 });
+
+test('account switch requires configured target credentials and preserves active mode', async t => {
+  const f = await api(t);
+  const before = await f.store.state();
+  const response = await fetch(`${f.url}/api/trading/environment`, { method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Local-Action': 'confirm' }, body: JSON.stringify({ mode: 'live' }) });
+  assert.equal(response.status, 400);
+  assert.match((await response.json()).error, /credentials/);
+  assert.equal((await f.store.state()).enabled, before.enabled);
+});
