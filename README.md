@@ -103,6 +103,8 @@ The dashboard shows broker connection and market hours, cash/equity, positions, 
 
 Paper controls are explicit: start/stop entries, emergency stop, cancel an open order, close a position, and submit a controlled test signal. Each order action opens a review dialog. A request with an uncertain browser response keeps its signal ID in local browser storage for an idempotent retry. The engine's risk checks and broker reconciliation remain authoritative. The dashboard is bound to localhost and has no authentication; do not expose port 3000 publicly.
 
+**Risk & controls → Position ownership & exposure** shows current broker holdings grouped by the strategy version in recorded fills. It highlights missing fills and quantity mismatches, and shows held market value against the hard portfolio limit. Open buy orders can reserve more exposure; use the order preview for a current pretrade decision.
+
 ### Viewing a live Alpaca account
 
 The top bar lets you view **Paper** or **Live** accounts. In the account overview, click **Make live active** or **Make paper active** to change the engine's active account. The app stops entries, reconciles the current account, checks the target account, saves the choice, and restarts. Open or unresolved orders on either side block a switch. Existing positions remain in their original account. The active mode persists in PostgreSQL and appears in the top bar. Live order submission and cancellation remain disabled in this phase; the live account is read-only even when active.

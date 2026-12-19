@@ -1,4 +1,5 @@
 import { buildJournal } from './journal.js';
+import { buildAllocation } from './allocation.js';
 export function createDashboard({ store, engine, broker, config, streams }) {
   let clock = null; let quote = null; let checkedAt = 0; let marketError = null;
   return async () => {
@@ -23,6 +24,7 @@ export function createDashboard({ store, engine, broker, config, streams }) {
       events: report.events, risk: config.risk, tradesToday: await store.countToday(), symbols: config.symbols,
       streams: streams.status(), clock, quote, marketError, feed: config.feed,
       journal: { ...journal, trades: journal.trades.slice(0, 100), total: journal.trades.length },
+      allocation: buildAllocation(report.positions, journal, config.risk),
       recentFills: report.fills.slice(-50).reverse() };
   };
 }

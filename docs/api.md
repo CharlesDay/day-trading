@@ -74,7 +74,7 @@ Use a fresh UUID for each genuinely new signal, and the same UUID when retrying 
 
 ## Dashboard API
 
-The browser uses `/api/*` paths on the same origin. Existing unprefixed routes remain available for scripts and old links. `GET /api/dashboard` returns recent snapshots, orders, signals, controls, broker clock/quote, stream states and the first 100 journal trades. `GET /api/journal` returns the full derived FIFO journal for inspection and CSV export. `GET /api/audit/signals/:uuid` returns one signal's decisions, risk evaluations, order events and fills. Credentials and account IDs are omitted from dashboard responses.
+The browser uses `/api/*` paths on the same origin. Existing unprefixed routes remain available for scripts and old links. `GET /api/dashboard` returns recent snapshots, orders, signals, controls, broker clock/quote, stream states, the first 100 journal trades, and `allocation`: current broker holdings grouped by verified fill source with known held exposure against the portfolio limit. Unmatched inventory is marked unverified. Open buy orders are excluded from the allocation display and still count in the execution risk check. `GET /api/journal` returns the full derived FIFO journal for inspection and CSV export. `GET /api/audit/signals/:uuid` returns one signal's decisions, risk evaluations, order events and fills. Credentials and account IDs are omitted from dashboard responses.
 
 The dashboard is a static SvelteKit build served by the Node API. The UI is not allowed to bypass the paper-only engine, risk checks, or order idempotency. Same-origin browser requests are accepted; cross-origin requests are rejected. Localhost access is still required.
 

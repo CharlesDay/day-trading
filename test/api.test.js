@@ -32,6 +32,8 @@ test('same-origin dashboard request works while cross-origin requests remain blo
   const same = await fetch(`${f.url}/api/dashboard`, { headers: { Origin: f.url, 'Sec-Fetch-Site': 'same-origin' } });
   assert.equal(same.status, 200); const body = await same.json(); assert.equal(body.mode, 'paper');
   assert.equal(body.journal.summary.account.completed, 0);
+  assert.equal(body.allocation.positionCount, 0);
+  assert.equal(body.allocation.remainingBeforeOrders, String(f.config.risk.MAX_PORTFOLIO_EXPOSURE));
   const foreign = await fetch(`${f.url}/api/dashboard`, { headers: { Origin: 'https://evil.example' } });
   assert.equal(foreign.status, 403);
 });

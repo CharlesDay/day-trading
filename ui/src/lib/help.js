@@ -12,6 +12,7 @@ export const help = Object.freeze({
   sourceScope: 'Account-wide includes all broker activity. Platform only includes single-source cycles from this app. Selecting a strategy shows only cycles whose fills all share that strategy and version.',
   strategyAttribution: 'A strategy total includes a position cycle only when every recorded fill uses the same strategy and version. Mixed and external activity is shown separately. These are realized, gross-of-fees trading results, not backtests.',
   strategyPositionOwnership: 'A new buy can add to an existing position only when its recorded fills belong entirely to the same strategy and version and match broker inventory. This prevents strategies from silently sharing a ticker.',
+  positionAllocation: 'This view groups current broker holdings by the strategy and version in the recorded open fill cycle. A mismatch or missing fill leaves ownership unverified. Values exclude open buy orders and are not a substitute for the order risk check.',
   fifo: 'First in, first out matching pairs the earliest shares bought with the earliest shares sold. Figures are before fees and are not tax calculations.',
   chartRange: 'Show account equity snapshots recorded in the selected number of hours. This is account value, not strategy return.',
   marketStatus: 'The broker clock reports whether the regular trading session is open. The app also requires a recent clock reading.',
