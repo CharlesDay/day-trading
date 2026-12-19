@@ -36,7 +36,8 @@
   const equityChange = $derived(data?.account ? Number(data.account.equity) - Number(data.account.lastEquity) : null);
   const grossExposure = $derived((data?.positions ?? []).reduce((sum, p) => sum + Math.abs(Number(p.marketValue)), 0));
   const title = $derived(nav.find(n => n.id === tab)?.label ?? 'Overview');
-  const projection = $derived(fixedRiskProjection(backtestResult?.baseline?.totalR, projectionCapital, projectionRiskPercent));
+  const projectionResult = $derived(backtestResult ?? backtestRuns[0]?.result);
+  const projection = $derived(fixedRiskProjection(projectionResult?.baseline?.totalR, projectionCapital, projectionRiskPercent));
   const viewData = $derived(accountView === 'live' ? liveData : paperData);
   const viewError = $derived(accountView === 'live' ? liveError : paperError);
   const viewLoading = $derived(accountView === 'live' ? liveLoading : paperLoading);
@@ -263,6 +264,17 @@
           {#if !backtestConfig}<div class="loading-state"><span class="loading-ring"></span><h2>Loading strategy lab</h2><p>Checking the local NQ dataset and default parameters…</p></div>
           {:else}
             <div class="banner"><Icon name="info"/><div><strong>{backtestConfig.dataset.name}</strong><p>{backtestConfig.dataset.from} through {backtestConfig.dataset.to} · {(backtestConfig.dataset.bytes / 1048576).toFixed(1)} MB · {backtestConfig.dataset.provenance}</p></div><span class="badge green">RESEARCH ONLY</span></div>
+            <section class="panel backtest-history"><h2>Capital and R calculator</h2><p class="caption mt-2">See what the selected replay's R would mean at a fixed dollar risk per trade.</p>
+              <div class="projection-inputs mt-4"><label>Starting capital ($)<input type="number" min="1" step="1" bind:value={projectionCapital}/></label><label>Risk per trade (%)<input type="number" min="0.01" max="100" step="0.1" bind:value={projectionRiskPercent}/></label></div>
+              {#if projectionResult}
+                <p class="caption mt-4">{selectedBacktest ? 'Selected run' : 'Latest saved run'} · {projectionResult.dataset.first} to {projectionResult.dataset.last} · {projectionResult.baseline.totalR.toFixed(2)}R</p>
+                {#if projection}
+                  <div class="result-grid mt-4"><div><span>Fixed risk per trade</span><strong>{money(projection.riskPerTrade)}</strong></div><div><span>Replay-period profit</span><strong class={tone(projection.profit)}>{signedMoney(projection.profit)}</strong></div><div><span>Replay-period ending capital</span><strong>{money(projection.endingCapital)}</strong></div></div>
+                  <div class="year-grid mt-4">{#each Object.entries(projectionResult.baseline.yearly) as [year,r]}<div><span>{year} · {r.toFixed(2)}R</span><strong class={tone(r)}>{signedMoney(r * projection.riskPerTrade)}</strong></div>{/each}</div>
+                {:else}<p class="negative mt-4" role="alert">Enter positive capital and a risk percentage from 0.01% to 100%.</p>{/if}
+              {:else}<p class="caption mt-4">Run a backtest to see dollar illustrations here.</p>{/if}
+              <p class="caption mt-4">Uses the same dollar risk on every trade, based on starting capital. The replay uses one NQ contract with changing stop distances; this does not model contract sizing, margin, compounding, or future returns. Some calendar years in this dataset are incomplete.</p>
+            </section>
             <section class="panel backtest-history">
               <div class="panel-heading"><div><h2>Saved test runs</h2><p class="caption mt-1">Every completed replay is stored with its exact inputs and full trade ledger.</p></div><button class="text-button" disabled={backtestHistoryLoading} onclick={loadBacktestHistory}>{backtestHistoryLoading ? 'Loading…' : 'Refresh'}</button></div>
               {#if backtestRuns.length}
@@ -328,14 +340,6 @@
                     <div class="result-grid">{#each [['Win rate',`${(backtestResult.baseline.winRate * 100).toFixed(2)}%`],['Expectancy',`${backtestResult.baseline.expectancyR >= 0 ? '+' : ''}${backtestResult.baseline.expectancyR.toFixed(3)}R`],['Median trade',`${backtestResult.baseline.medianR.toFixed(3)}R`],['Without best 5%',`${backtestResult.baseline.excludingBest5pctR.toFixed(2)}R`],['Net modeled P&L',money(backtestResult.baseline.net)],['Days between highs',number(backtestResult.baseline.daysBetweenHighsOrLastTrade)]] as [label,value]}<div><span>{label}</span><strong>{value}</strong></div>{/each}</div>
                   </section>
                   <section class="panel mt-4"><div class="panel-heading"><h2>Yearly R</h2><span class="badge">ONE NQ CONTRACT</span></div><div class="year-grid">{#each Object.entries(backtestResult.baseline.yearly) as [year,r]}<div><span>{year}</span><strong class:positive={r >= 0} class:negative={r < 0}>{r >= 0 ? '+' : ''}{r.toFixed(2)}R</strong></div>{/each}</div></section>
-                  <section class="panel mt-4"><h2>What would R mean in dollars?</h2><p class="caption mt-2">A simple fixed-risk illustration using this replay's R totals.</p>
-                    <div class="projection-inputs mt-4"><label>Starting capital ($)<input type="number" min="1" step="1" bind:value={projectionCapital}/></label><label>Risk per trade (%)<input type="number" min="0.01" max="100" step="0.1" bind:value={projectionRiskPercent}/></label></div>
-                    {#if projection}
-                      <div class="result-grid mt-4"><div><span>Fixed risk per trade</span><strong>{money(projection.riskPerTrade)}</strong></div><div><span>Replay-period profit</span><strong class={tone(projection.profit)}>{signedMoney(projection.profit)}</strong></div><div><span>Replay-period ending capital</span><strong>{money(projection.endingCapital)}</strong></div></div>
-                      <div class="year-grid mt-4">{#each Object.entries(backtestResult.baseline.yearly) as [year,r]}<div><span>{year} · {r.toFixed(2)}R</span><strong class={tone(r)}>{signedMoney(r * projection.riskPerTrade)}</strong></div>{/each}</div>
-                    {:else}<p class="negative mt-4" role="alert">Enter positive capital and a risk percentage from 0.01% to 100%.</p>{/if}
-                    <p class="caption mt-4">Uses the same dollar risk on every trade, based on starting capital. The replay uses one NQ contract with changing stop distances; these figures do not model contract sizing, margin, compounding, or future returns. Some calendar years in this dataset are incomplete.</p>
-                  </section>
                   <section class="panel mt-4"><h2>Exit and cost checks</h2><div class="comparison-grid mt-4"><div><span>Default trailing exit</span><strong>{backtestResult.baseline.totalR.toFixed(2)}R</strong></div><div><span>Initial stop + 15:55 exit</span><strong>{backtestResult.fixedStop.totalR.toFixed(2)}R</strong></div><div><span>One-point slippage</span><strong>{backtestResult.pointSlippage.totalR.toFixed(2)}R</strong></div></div></section>
                   {#if backtestResult.checks}<section class="panel mt-4"><div class="panel-heading"><h2>Robustness</h2><span class="badge green">{backtestResult.checks.profitable} / 80 PROFITABLE</span></div><div class="result-grid"><div><span>Worst parameter result</span><strong>{backtestResult.checks.worstR.toFixed(2)}R</strong></div><div><span>Random median</span><strong>{backtestResult.checks.randomMedianR.toFixed(2)}R</strong></div><div><span>Best random run</span><strong>{backtestResult.checks.randomBestR.toFixed(2)}R</strong></div><div><span>Strategy minus best random</span><strong>{(backtestResult.baseline.totalR - backtestResult.checks.randomBestR).toFixed(2)}R</strong></div></div></section>{/if}
                   {#if selectedBacktest}
