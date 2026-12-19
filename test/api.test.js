@@ -81,6 +81,44 @@ test('paper readiness is read only and reports setup blockers', async t => {
   assert.equal(f.broker.submissions, 0);
   assert.equal((await fetch(`${f.url}/openapi.json`).then(r => r.json())).paths['/paper/readiness'].get !== undefined, true);
 });
+test('paper acceptance preflight checks the broker without submitting an order', async t => {
+  const config = { ...fixture().config, key: 'paper-test-key', secret: 'paper-test-secret' };
+  const f = await api(t, { config });
+  const ready = await (await fetch(`${f.url}/api/paper/acceptance/preflight`)).json();
+  assert.equal(ready.preflight.ready, true);
+  assert.equal(f.broker.submissions, 0);
+  f.broker.isOpen = false;
+  const closed = await (await fetch(`${f.url}/api/paper/acceptance/preflight`)).json();
+  assert.equal(closed.preflight.ready, false);
+  assert.equal(closed.preflight.checks.find(check => check.name === 'market_open').passed, false);
+  assert.equal(f.broker.submissions, 0);
+});
+test('runner replay saves research without invoking broker order submission', async t => {
+  const runner = { row: async () => ({ version: 7, values: { symbol: 'SPY', shortWindow: 6, longWindow: 18 } }) };
+  const replay = { config: row => ({ defaults: { from: '2026-12-01', to: '2026-12-18' }, runnerVersion: row.version }),
+    run: async (body, row) => ({ dataset: { symbol: row.values.symbol, feed: 'iex' },
+      parameters: { ...body, runner: row.values, runnerVersion: row.version },
+      result: { summary: { completedTrades: 1 }, trades: [{ pnl: 2 }] } }) };
+  const f = await api(t, { runner, runnerReplay: replay });
+  let saved;
+  f.store.saveBacktest = async run => { saved = { id: '00000000-0000-4000-8000-000000000042',
+    strategy_id: run.strategyId, strategy_version: run.strategyVersion,
+    dataset: run.dataset, parameters: run.parameters, result: run.result, checks_requested: false }; return saved; };
+  f.store.backtests = async () => [{ ...saved, result: { summary: saved.result.summary } }];
+  f.store.backtest = async () => saved;
+  const config = await (await fetch(`${f.url}/api/strategy/runner/replay/config`)).json();
+  assert.equal(config.replay.runnerVersion, 7);
+  const response = await fetch(`${f.url}/api/strategy/runner/replay`, { method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Local-Action': 'confirm' },
+    body: JSON.stringify({ from: '2026-12-01', to: '2026-12-18' }) });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).result.result.trades.length, 1);
+  const history = await (await fetch(`${f.url}/api/strategy/runner/replays`)).json();
+  assert.equal(history.runs[0].result.trades, undefined);
+  const detail = await (await fetch(`${f.url}/api/strategy/runner/replays/${saved.id}`)).json();
+  assert.equal(detail.run.result.trades[0].pnl, 2);
+  assert.equal(f.broker.submissions, 0);
+});
 
 test('chat status and read-only chat endpoint do not submit broker orders', async t => {
   const f = await api(t, { assistant: {

@@ -18,6 +18,9 @@ All mutations require `Content-Type: application/json`, `X-Local-Action: confirm
 | `/strategy/backtest/config` | Backtest defaults, strategy version, and local NQ dataset identity |
 | `/strategy/backtests?limit=50&offset=0` | Saved backtest summaries without the large trade ledger |
 | `/strategy/backtests/:uuid` | One immutable saved run, including exact parameters, dataset SHA-256, and every modeled trade |
+| `/strategy/runner/replay/config` | Current saved runner settings, historical feed and replay defaults |
+| `/strategy/runner/replays?limit=20` | Saved runner replay summaries |
+| `/strategy/runner/replays/:uuid` | One saved runner replay with full trades and equity curve |
 | `/performance` | Account equity change since previous close, not strategy attribution |
 | `/clock` | Broker market clock, next open/close |
 | `/calendar?start=2026-12-01&end=2026-12-31` | Trading sessions, holidays and early-close times from Alpaca |
@@ -25,6 +28,7 @@ All mutations require `Content-Type: application/json`, `X-Local-Action: confirm
 | `/market/bars?symbol=QQQ&start=2026-12-01&end=2026-12-02` | Historical bars and `nextPageToken`; use `pageToken` to continue |
 | `/news/assessments` | Saved news assessments, outcomes, all-history directional scorecard, optional AI research, and observer status |
 | `/paper/readiness` | Read-only runner and news paper execution prerequisites, blockers, and next actions |
+| `/paper/acceptance/preflight` | Reconcile and check the paper account, market clock, QQQ quote and one-share budget without submitting an order |
 | `/assistant/status` | Whether read-only AI chat is configured and its available capabilities |
 | `/broker/orders?status=all` | Broker history page (max 500); `status=open/closed/all`, optional `until` |
 | `/audit/decisions`, `/audit/risk` | Saved decisions and risk checks/context |
@@ -45,6 +49,8 @@ Local collection endpoints accept `limit` (1–500, default 100) and `offset` (d
 | `/orders/preview` | Paper order fields such as `{"symbol":"QQQ","action":"BUY","qty":1,"orderType":"limit","limitPrice":"500.00"}`; current risk checks, without saving a signal or submitting an order |
 | `/reconcile` | `{}`; refresh orders, fill activities and portfolio snapshots |
 | `/strategy/backtest` | `{"values":{...},"checks":false}`; validate, replay, and save the completed test in PostgreSQL |
+| `/strategy/runner/replay` | `{ "from": "YYYY-MM-DD", "to": "YYYY-MM-DD", "startingCash": 10000, "slippageBps": 5, "feePerOrder": 0 }`; historical research using saved runner settings; no orders |
+| `/paper/acceptance/record` | `{ "buySignalId": "uuid", "closeSignalId": "uuid" }`; verify both paper broker fills and a flat QQQ position |
 | `/news/assessments/:uuid/analyze` | `{}`; optional on-demand AI research of saved headlines, requiring `OPENAI_API_KEY` in `.env`; never submits orders |
 | `/assistant/chat` | `{ "messages": [{ "role": "user", "content": "What is the latest SPY news?" }] }`; AI chat response with `answer`, `sources`, and optional navigation or paper order draft `actions`; drafts never submit orders; requires the API key or an authorized ChatGPT connection |
 | `/assistant/chatgpt/connect` | `{}` or `{ "clientId": "saved client ID" }`; start local ChatGPT OAuth sign-in, returning an OpenAI authorization URL |
