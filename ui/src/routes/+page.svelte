@@ -36,6 +36,12 @@
   let backtestError = $state(''); let backtestRunning = $state(false); let backtestChecks = $state(false);
   let backtestRuns = $state([]); let selectedBacktest = $state(null); let backtestHistoryLoading = $state(false);
   let strategyView = $state('equity');
+  let stagedRunnerCandidate = $state(null);
+  let runnerStageSequence = 0;
+  function stageRunnerCandidate(candidate) {
+    stagedRunnerCandidate = { ...candidate, sequence: ++runnerStageSequence };
+    setTimeout(() => document.getElementById('runner-settings')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 0);
+  }
   let projectionCapital = $state(4000); let projectionRiskPercent = $state(3);
   const nav = [{ id: 'overview', label: 'Overview', icon: 'overview' }, { id: 'journal', label: 'Trade journal', icon: 'journal' },
     { id: 'orders', label: 'Orders', icon: 'orders' }, { id: 'signals', label: 'Signals & decisions', icon: 'signal' },
@@ -309,9 +315,9 @@
       {#if !data && tab !== 'strategy'}<div class="loading-state"><span class="loading-ring"></span><h2>Connecting your workspace</h2><p>Loading account snapshots and execution history…</p></div>
       {:else}
         {#if tab === 'runner'}
-          <ParameterRunner/>
+          <ParameterRunner stagedCandidate={stagedRunnerCandidate}/>
           <RunnerReplay/>
-          <RunnerSweep/>
+          <RunnerSweep onStageCandidate={stageRunnerCandidate}/>
           <RunnerWalkForward/>
         {:else if tab === 'news'}
           <NewsPage/>

@@ -3,6 +3,7 @@
   import { api } from './api.js';
   import HelpTip from './HelpTip.svelte';
   import RunnerDataQuality from './RunnerDataQuality.svelte';
+  let { onStageCandidate = () => {} } = $props();
   let config = $state(null);
   let form = $state(null);
   let runs = $state([]);
@@ -36,6 +37,20 @@
     try { selected = (await api(`/strategy/runner/sweeps/${id}`)).run; }
     catch (failure) { error = failure.message; }
   }
+  function reviewCandidate(item) {
+    if (!selected || !item.eligible || !item.validation) return;
+    onStageCandidate({
+      source: 'Runner parameter search', runId: selected.id,
+      sourceVersion: selected.parameters.runnerVersion,
+      values: { ...selected.parameters.runner, shortWindow: item.shortWindow, longWindow: item.longWindow },
+      model: { startingCash: selected.parameters.startingCash, slippageBps: selected.parameters.slippageBps,
+        feePerOrder: selected.parameters.feePerOrder },
+      training: item.training, holdout: item.validation, baseline: result.savedSettings,
+      from: selected.dataset.requestedFrom, to: selected.dataset.requestedTo,
+      trainingSessions: result.split.trainingSessions, holdoutSessions: result.split.validationSessions,
+      quality: selected.dataset.quality, datasetHash: selected.dataset.sha256,
+    });
+  }
   onMount(load);
 </script>
 
@@ -60,9 +75,9 @@
       <div class="panel-heading"><div><h3>{selected.parameters.runner.symbol} · {selected.dataset.requestedFrom} to {selected.dataset.requestedTo}</h3><p class="caption mt-1">{result.split.trainingSessions} training sessions through {result.split.trainingThrough} · {result.split.validationSessions} holdout sessions from {result.split.validationFrom}</p></div><span class="badge green">SAVED</span></div>
       <p class="caption mt-3">{result.grid.eligible} of {result.grid.candidates} combinations qualified. Ranked on training return only; holdout results did not select the leader.</p>
       <div class="sweep-baseline"><div><span>Saved runner {result.savedSettings.shortWindow} / {result.savedSettings.longWindow}</span><strong>Training: {result.savedSettings.training.totalReturnPct}% · {result.savedSettings.training.completedTrades} trades</strong><strong>Holdout: {result.savedSettings.validation.totalReturnPct}% · {result.savedSettings.validation.completedTrades} trades</strong></div>{#if result.leader}<div><span>Training leader {result.leader.shortWindow} / {result.leader.longWindow}</span><strong>Training: {result.leader.training.totalReturnPct}% · {result.leader.training.completedTrades} trades</strong><strong>Holdout: {result.leader.validation.totalReturnPct}% · {result.leader.validation.completedTrades} trades</strong></div>{/if}</div>
-      {#if result.leader}<p class="caption mt-3">The leader is a research result. It is not applied to the runner. Inspect its later-period performance and trade count before changing settings.</p>{:else}<p class="caption mt-3">No combination met the three-training-trade threshold. Try a different date range; there is no ranked leader.</p>{/if}
+      {#if result.leader}<p class="caption mt-3">Review a tested pair in the Observe form. This copies the exact research settings into an unsaved draft; it does not change the runner or submit orders. Inspect holdout trades and coverage before saving.</p>{:else}<p class="caption mt-3">No combination met the three-training-trade threshold. Try a different date range; there is no ranked leader.</p>{/if}
       <RunnerDataQuality quality={selected.dataset.quality}/>
-      <div class="table-wrap mt-4"><table><thead><tr><th>Rank</th><th>Short / long</th><th>Training trades</th><th>Training return</th><th>Training drawdown</th><th>Holdout trades</th><th>Holdout return</th></tr></thead><tbody>{#each result.candidates as item, index}<tr><td>{item.eligible ? index + 1 : '—'}</td><td><strong>{item.shortWindow} / {item.longWindow}</strong></td><td>{item.training.completedTrades}</td><td class:positive={item.training.totalReturnPct > 0} class:negative={item.training.totalReturnPct < 0}>{item.training.totalReturnPct}%</td><td>{item.training.maxDrawdownPct}%</td><td>{item.validation?.completedTrades ?? '—'}</td><td class:positive={item.validation?.totalReturnPct > 0} class:negative={item.validation?.totalReturnPct < 0}>{item.validation ? `${item.validation.totalReturnPct}%` : '—'}</td></tr>{/each}</tbody></table></div>
+      <div class="table-wrap mt-4"><table><thead><tr><th>Rank</th><th>Short / long</th><th>Training trades</th><th>Training return</th><th>Training drawdown</th><th>Holdout trades</th><th>Holdout return</th><th>Next step</th></tr></thead><tbody>{#each result.candidates as item, index}<tr><td>{item.eligible ? index + 1 : '—'}</td><td><strong>{item.shortWindow} / {item.longWindow}</strong></td><td>{item.training.completedTrades}</td><td class:positive={item.training.totalReturnPct > 0} class:negative={item.training.totalReturnPct < 0}>{item.training.totalReturnPct}%</td><td>{item.training.maxDrawdownPct}%</td><td>{item.validation?.completedTrades ?? '—'}</td><td class:positive={item.validation?.totalReturnPct > 0} class:negative={item.validation?.totalReturnPct < 0}>{item.validation ? `${item.validation.totalReturnPct}%` : '—'}</td><td>{#if item.validation}<button class="review-button" type="button" onclick={() => reviewCandidate(item)}>Review in Observe</button>{:else}<span class="caption">Not tested</span>{/if}</td></tr>{/each}</tbody></table></div>
       <details class="mt-4"><summary>Method and dataset</summary><p>{result.methodology}</p><p>Alpaca {selected.dataset.feed.toUpperCase()} raw minute bars · SHA-256 {selected.dataset.sha256}</p></details>
     </div>
   {/if}
@@ -73,5 +88,6 @@
   .sweep-form{display:grid;grid-template-columns:repeat(5,minmax(0,1fr)) auto;gap:10px;align-items:end;margin-top:18px}.sweep-form label{display:grid;gap:6px;color:#a1b5b9;font-size:11px}.sweep-form input{width:100%;min-width:0;padding:9px}.sweep-form button{white-space:nowrap;height:39px}
   .sweep-error{color:#ffadb1;font-size:12px;margin-top:14px}.sweep-results,.sweep-history{border-top:1px solid #344850;margin-top:24px;padding-top:22px}.sweep-results h3,.sweep-history h3{font-size:15px;color:#e6efeb}.sweep-baseline{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:16px}.sweep-baseline>div{background:#1b2d30;border:1px solid #385153;border-radius:9px;padding:14px;display:grid;gap:7px}.sweep-baseline span{font-size:11px;color:#9fb4b4}.sweep-baseline strong{font-size:12px;color:#e5f0e9}
   .history-list{display:flex;gap:8px;flex-wrap:wrap;margin-top:11px}.history-list button{display:grid;gap:5px;text-align:left;border:1px solid #3b5052;border-radius:8px;background:#1b2a2d;color:#dcebe4;padding:10px 12px;cursor:pointer}.history-list button:hover,.history-list button.selected{border-color:#b7f470}.history-list strong{font-size:11px}.history-list span{font-size:10px;color:#9fb4b4}details{font-size:11px;color:#9fb3b7}summary{cursor:pointer;color:#b7f470}details p{margin-top:8px;overflow-wrap:anywhere}
+  .review-button{white-space:nowrap;border:1px solid #63836b;border-radius:6px;background:#233c31;color:#c9f4cb;padding:7px 9px;font-size:10px;cursor:pointer}.review-button:hover,.review-button:focus-visible{border-color:#b7f470;background:#31523d}
   @media(max-width:1100px){.sweep-form{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:650px){.sweep-form{grid-template-columns:1fr 1fr}.sweep-form button{grid-column:1/-1}.sweep-baseline{grid-template-columns:1fr}}
 </style>

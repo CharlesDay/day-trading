@@ -4,6 +4,7 @@
   import HelpTip from './HelpTip.svelte';
   import RunnerObservationHistory from './RunnerObservationHistory.svelte';
   import { money, signedMoney } from './format.js';
+  let { stagedCandidate = null } = $props();
 
   const tips = {
     symbol: 'Stock or ETF watched by this runner. It must also be in Allowed symbols so the market stream and risk engine can use it.',
@@ -23,6 +24,26 @@
   let saving = $state(false);
   let error = $state('');
   let message = $state('');
+  let activeStage = $state(null);
+  let lastStageSequence = 0;
+  const stagedValuesModified = $derived(Boolean(activeStage && values &&
+    JSON.stringify(values) !== JSON.stringify(activeStage.values)));
+
+  $effect(() => {
+    if (!stagedCandidate || !status || stagedCandidate.sequence === lastStageSequence) return;
+    lastStageSequence = stagedCandidate.sequence;
+    values = { ...stagedCandidate.values };
+    state = 'observe';
+    activeStage = stagedCandidate;
+    error = '';
+    message = '';
+  });
+
+  function cancelStage() {
+    values = { ...status.values };
+    state = status.state;
+    activeStage = null;
+  }
 
   function shown(value) {
     if (!value) return '—';
@@ -43,10 +64,12 @@
   async function save(event) {
     event.preventDefault();
     if (saving) return;
+    if (activeStage && state !== 'observe') { error = 'Research drafts can only be saved in Observe mode. Discard the draft to choose another mode.'; return; }
     saving = true; error = ''; message = '';
     try {
       await api('/strategy/runner', { state, values });
       await load(true);
+      activeStage = null;
       message = `Runner saved in ${state} mode. New settings apply to future candles.`;
     } catch (e) { error = e.message; }
     finally { saving = false; }
@@ -76,7 +99,21 @@
     {#key status.version}<RunnerObservationHistory currentVersion={status.version}/>{/key}
     {#if !status.symbolSubscribed}<p class="caption mt-3">Add {status.values.symbol} under <a href="#risk">Risk &amp; controls → Allowed symbols</a>, save, then restart the app before observing it.</p>{/if}
     {#if !status.paperStrategyEnabled || !status.paperAcceptance?.verified}<p class="caption mt-3">Paper buys require a recorded buy/close round trip for this account, <code>PAPER_STRATEGY_ENABLED=true</code> in the ignored .env, and a restart. Observation mode is available now.</p>{/if}
-    <form onsubmit={save} class="runner-form">
+    <form id="runner-settings" onsubmit={save} class="runner-form">
+      {#if activeStage}
+        <div class="runner-stage" role="status">
+          <div class="runner-stage-heading"><div><strong>Review research settings for Observe</strong><p>{activeStage.source} · saved run {activeStage.runId} · {activeStage.from} to {activeStage.to}</p></div><span class="badge">UNSAVED DRAFT</span></div>
+          <div class="runner-stage-metrics"><div><span>Selected pair</span><strong>{activeStage.values.shortWindow} / {activeStage.values.longWindow} candles</strong></div><div><span>Training</span><strong>{activeStage.training.totalReturnPct}% · {activeStage.training.completedTrades} trades</strong></div><div><span>Later holdout</span><strong class:positive={activeStage.holdout.totalReturnPct > 0} class:negative={activeStage.holdout.totalReturnPct < 0}>{activeStage.holdout.totalReturnPct}% · {activeStage.holdout.completedTrades} trades</strong></div><div><span>Minute coverage</span><strong>{activeStage.quality ? `${activeStage.quality.coveragePct}% · ${activeStage.quality.status}` : 'Not recorded'}</strong></div></div>
+          <p>On that same holdout, the saved runner pair {activeStage.baseline.shortWindow} / {activeStage.baseline.longWindow} returned {activeStage.baseline.validation.totalReturnPct}% across {activeStage.baseline.validation.completedTrades} trades. Both results are modeled and may be sensitive to the short sample.</p>
+          <p>Research used runner version {activeStage.sourceVersion} with {activeStage.trainingSessions} training and {activeStage.holdoutSessions} later sessions. The draft copies all settings from that run, including ticker, budget, and trading hours. The model used {money(activeStage.model.startingCash)} starting cash, {activeStage.model.slippageBps} bps slippage, and {money(activeStage.model.feePerOrder)} per order.</p>
+          <p class="runner-stage-hash">Minute dataset SHA-256: {activeStage.datasetHash}</p>
+          {#if activeStage.sourceVersion !== status.version}<p class="runner-stage-caution">The saved runner is now version {status.version}. Check every field below before saving this older research configuration.</p>{/if}
+          {#if activeStage.quality?.status !== 'good'}<p class="runner-stage-caution">Minute-bar coverage was not recorded or needs review. Missing bars can change the ranking.</p>{/if}
+          {#if stagedValuesModified}<p class="runner-stage-caution">You changed the copied settings. The research results above no longer describe this exact draft.</p>{/if}
+          <p>Saving creates a new observation version and retires any open virtual position. Mode is set to Observe for this draft; no broker order is sent.</p>
+          <button class="button secondary" type="button" onclick={cancelStage}>Discard draft</button>
+        </div>
+      {/if}
       <div class="runner-grid">
         <div class="runner-field"><div class="field-title"><label for="runner-symbol">Ticker</label><HelpTip text={tips.symbol}/></div><input id="runner-symbol" required maxlength="10" bind:value={values.symbol}/></div>
         <div class="runner-field"><div class="field-title"><label for="runner-short">Short average · candles</label><HelpTip text={tips.shortWindow}/></div><input id="runner-short" type="number" required min="2" max="60" step="1" bind:value={values.shortWindow}/></div>
@@ -85,9 +122,9 @@
         <div class="runner-field"><div class="field-title"><label for="runner-entry-start">Entry start · ET</label><HelpTip text={tips.entryStart}/></div><input id="runner-entry-start" type="time" required step="300" bind:value={values.entryStart}/></div>
         <div class="runner-field"><div class="field-title"><label for="runner-entry-end">Entry end · ET</label><HelpTip text={tips.entryEnd}/></div><input id="runner-entry-end" type="time" required step="300" bind:value={values.entryEnd}/></div>
         <div class="runner-field"><div class="field-title"><label for="runner-force-exit">Forced exit · ET</label><HelpTip text={tips.forceExit}/></div><input id="runner-force-exit" type="time" required step="300" bind:value={values.forceExit}/></div>
-        <div class="runner-field"><div class="field-title"><label for="runner-state">Mode</label><HelpTip text={tips.state}/></div><select id="runner-state" bind:value={state}><option value="off">Off</option><option value="observe">Observe signals</option><option value="paper" disabled={!status.paperStrategyEnabled || !status.paperAcceptance?.verified}>Paper orders</option></select></div>
+        <div class="runner-field"><div class="field-title"><label for="runner-state">Mode</label><HelpTip text={tips.state}/></div><select id="runner-state" bind:value={state} disabled={!!activeStage}><option value="off">Off</option><option value="observe">Observe signals</option><option value="paper" disabled={!status.paperStrategyEnabled || !status.paperAcceptance?.verified}>Paper orders</option></select></div>
       </div>
-      <button class="button primary mt-5" type="submit" disabled={saving || mode !== 'paper'}>{saving ? 'Saving…' : 'Save runner settings'}</button>
+      <button class="button primary mt-5" type="submit" disabled={saving || mode !== 'paper'}>{saving ? 'Saving…' : activeStage && state === 'observe' ? 'Save as Observe version' : 'Save runner settings'}</button>
     </form>
     <div class="runner-audit"><h3>Recent evaluations</h3>
       {#if status.recent.length}<div class="runner-rows">{#each status.recent as item}<div><span>{shown(item.bar_at)}</span><strong>{item.action}</strong><span>{item.reason}</span><small>{item.outcome}</small></div>{/each}</div>
@@ -98,4 +135,5 @@
 
 <style>
   .runner-panel{min-width:0}.runner-status{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}.runner-status span{border:1px solid #40535c;border-radius:999px;padding:5px 9px;color:#bfd0d1;font-size:11px}.runner-observation{margin-top:20px;padding:16px;border:1px solid #40535c;border-radius:10px;background:#1b2a2d}.runner-observation h3{font-size:14px}.runner-observation-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin-top:14px}.runner-observation-metrics>div{padding:10px;border:1px solid #34464a;border-radius:7px}.runner-observation-metrics span,.runner-observation-metrics strong{display:block}.runner-observation-metrics span{font-size:10px;color:#9bb0b3}.runner-observation-metrics strong{margin-top:5px;font-size:15px;color:#e9f2ed}.runner-observation summary{cursor:pointer;color:#b7f470}.runner-observation table{width:100%;font-size:11px}.runner-observation th,.runner-observation td{text-align:left;padding:7px}.runner-form{margin-top:22px}.runner-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px}.runner-field .field-title{display:flex;align-items:center;gap:7px;color:#9aadb6;font-size:11px}.runner-field input,.runner-field select{display:block;width:100%;margin-top:7px;border:1px solid #42535d;border-radius:6px;background:#152129;color:#e7f0ee;padding:9px}.runner-error{color:#ffafb4;margin-top:14px;font-size:12px}.runner-message{color:#8ee0ac;margin-top:14px;font-size:12px}.runner-audit{margin-top:28px;border-top:1px solid #34444c;padding-top:20px}.runner-audit h3{font-size:14px;color:#e0eae8}.runner-rows{margin-top:10px}.runner-rows>div{display:grid;grid-template-columns:125px 75px minmax(0,1fr) 110px;gap:10px;align-items:start;border-top:1px solid #304049;padding:11px 0;font-size:11px;color:#b5c5c8}.runner-rows strong{color:#e2eeec}.runner-rows small{text-align:right;color:#91a6ae}@media(max-width:700px){.runner-grid{grid-template-columns:1fr}.runner-rows>div{grid-template-columns:1fr auto}.runner-rows>div span:nth-of-type(2){grid-column:1/-1}.runner-rows small{text-align:left}.runner-observation-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
+  .runner-stage{border:1px solid #6d8455;border-radius:10px;background:#23342b;padding:16px;margin-bottom:20px}.runner-stage-heading{display:flex;justify-content:space-between;gap:10px;align-items:start}.runner-stage-heading strong{color:#e4f6d8;font-size:14px}.runner-stage-heading p,.runner-stage>p{color:#c5d5c7;font-size:11px;line-height:1.5;margin:7px 0}.runner-stage-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:13px 0}.runner-stage-metrics>div{border:1px solid #49624d;border-radius:7px;padding:10px}.runner-stage-metrics span,.runner-stage-metrics strong{display:block}.runner-stage-metrics span{font-size:10px;color:#a8c6af}.runner-stage-metrics strong{font-size:12px;color:#f0f6e9;margin-top:5px}.runner-stage .runner-stage-caution{color:#ffccad}.runner-stage .runner-stage-hash{font-family:monospace;overflow-wrap:anywhere;color:#aac4b0}.runner-stage button{margin-top:7px}@media(max-width:700px){.runner-stage-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style>
