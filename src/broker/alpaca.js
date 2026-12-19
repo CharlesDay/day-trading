@@ -16,14 +16,14 @@ export class BrokerError extends Error {
   constructor(status) { super(`Broker request failed (${status})`); this.status = status; }
 }
 export class AlpacaBroker {
-  constructor(config, { fetchImpl = fetch, sleep = delay } = {}) { this.config = config; this.fetch = fetchImpl; this.sleep = sleep; }
+  constructor(config, { fetchImpl = fetch, sleep = delay } = {}) { this.config = config; this.fetch = fetchImpl; this.mockTransport = fetchImpl !== fetch; this.sleep = sleep; }
   async request(path, { method = 'GET', body, data = false } = {}) {
     const c = this.config;
     if (!c.key || !c.secret) throw new Error('Alpaca credentials are not configured');
     const base = data ? c.dataUrl : c.tradingUrl;
     if (!['https://paper-api.alpaca.markets', 'https://api.alpaca.markets', 'https://data.alpaca.markets'].includes(base)) throw new Error('Invalid broker endpoint');
     if (!data && base !== (c.mode === 'paper' ? 'https://paper-api.alpaca.markets' : 'https://api.alpaca.markets')) throw new Error('Broker mode mismatch');
-    if (c.mode === 'live' && (process.env.NODE_ENV === 'test' || process.env.NODE_TEST_CONTEXT)) throw new Error('Live requests forbidden in tests');
+    if (c.mode === 'live' && (process.env.NODE_ENV === 'test' || process.env.NODE_TEST_CONTEXT) && !this.mockTransport) throw new Error('Live network requests forbidden in tests');
     for (let attempt = 0; ; attempt++) {
       try {
         const response = await this.fetch(`${base}${path}`, { method, redirect: 'error', signal: AbortSignal.timeout(10000),

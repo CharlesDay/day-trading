@@ -24,6 +24,9 @@ export function loadConfig(env = process.env) {
   const key = env[mode === 'paper' ? 'ALPACA_PAPER_KEY' : 'ALPACA_LIVE_KEY'];
   const secret = env[mode === 'paper' ? 'ALPACA_PAPER_SECRET' : 'ALPACA_LIVE_SECRET'];
   if (Boolean(key) !== Boolean(secret)) throw new Error('Both broker credentials must be supplied');
+  const liveViewKey = env.ALPACA_LIVE_KEY; const liveViewSecret = env.ALPACA_LIVE_SECRET;
+  if (Boolean(liveViewKey) !== Boolean(liveViewSecret)) throw new Error('Both live-account viewing credentials must be supplied');
+  if (liveViewKey && (liveViewKey === env.ALPACA_PAPER_KEY || liveViewSecret === env.ALPACA_PAPER_SECRET)) throw new Error('Live and paper credentials must be distinct');
   const risk = Object.fromEntries(Object.entries(riskDefaults).map(([k, v]) => [k, positive(env, k, v)]));
   if (!Number.isInteger(risk.MAX_TRADES_PER_DAY)) throw new Error('MAX_TRADES_PER_DAY must be an integer');
   if (mode === 'live' && (!key || !secret || Object.keys(riskDefaults).some(k => !env[k]))) {
@@ -47,7 +50,7 @@ export function loadConfig(env = process.env) {
   }
   const port = positive(env, 'PORT', 3000);
   if (!Number.isInteger(port) || port > 65535) throw new Error('Invalid PORT');
-  return Object.freeze({ mode, key, secret, risk, symbols: [...new Set(symbols)], feed, timeframe, host, port,
+  return Object.freeze({ mode, key, secret, liveView: liveViewKey ? { key: liveViewKey, secret: liveViewSecret } : null, risk, symbols: [...new Set(symbols)], feed, timeframe, host, port,
     databaseUrl: env.DATABASE_URL ?? 'postgres://trading:local_only@localhost:5432/trading',
     reconcileIntervalMs: positive(env, 'RECONCILE_INTERVAL_MS', 15000),
     tradingUrl: mode === 'paper' ? 'https://paper-api.alpaca.markets' : 'https://api.alpaca.markets',

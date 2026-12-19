@@ -17,7 +17,7 @@ async function jsonBody(req) {
   }
   try { return JSON.parse(body || '{}'); } catch { fail('Invalid JSON'); }
 }
-export function createServer({ engine, store, broker, config, streams, logger }) {
+export function createServer({ engine, store, broker, liveView = null, config, streams, logger }) {
   const dashboard = createDashboard({ engine, store, broker, config, streams });
   const server = http.createServer(async (req, res) => {
     const requestId = randomUUID();
@@ -37,6 +37,7 @@ export function createServer({ engine, store, broker, config, streams, logger })
         if (path === '/health') return reply(200, { status: 'alive' });
         if (path === '/openapi.json') return reply(200, openapi());
         const result = await engine.run(async () => {
+          if (path === '/live/overview') return liveView ? { view: 'live', tradingEnabled: false, snapshot: await liveView.snapshot() } : { view: 'live', tradingEnabled: false, configured: false, snapshot: null };
           if (path === '/dashboard') return dashboard();
           if (path === '/journal') {
             const positions = (await store.latestSnapshot('positions'))?.data ?? [];
@@ -124,7 +125,7 @@ export function createServer({ engine, store, broker, config, streams, logger })
   return server;
 }
 export function openapi() {
-  const reads = ['/dashboard', '/journal', '/health', '/ready', '/status', '/account', '/positions', '/orders', '/trades', '/signals', '/strategies',
+  const reads = ['/live/overview', '/dashboard', '/journal', '/health', '/ready', '/status', '/account', '/positions', '/orders', '/trades', '/signals', '/strategies',
     '/performance', '/risk/status', '/clock', '/calendar', '/market/latest', '/market/bars', '/broker/orders',
     '/audit/decisions', '/audit/risk', '/audit/order-events', '/audit/events', '/audit/snapshots', '/audit/sessions'];
   const writes = ['/trading/start', '/trading/stop', '/trading/kill-switch', '/test/signals', '/positions/close', '/orders/cancel', '/reconcile'];

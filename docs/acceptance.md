@@ -34,3 +34,5 @@ The PostgreSQL integration suite found and verified a fix for array-to-JSON seri
 No live trading was activated or tested. No real brokerage order was submitted during implementation. Future phases remain unimplemented. The implementation deliberately limits Phase 1 to whole-share long-only unleveraged DAY equity orders; longer-term needs and operational limitations are documented in `architecture.md`.
 
 Dashboard verification: SvelteKit production build and Svelte source check passed; local browser and same-origin API checks are included in the updated verification run. Real market-hours paper order acceptance remains pending.
+
+Read-only live account view: implemented and tested with a mocked live endpoint. Actual live credentials/account were not provided, so no real-account data was accessed. The dashboard explicitly reports that the live account is not connected. Live order submission remains disabled.

@@ -35,3 +35,10 @@ test('same-origin dashboard request works while cross-origin requests remain blo
   const foreign = await fetch(`${f.url}/api/dashboard`, { headers: { Origin: 'https://evil.example' } });
   assert.equal(foreign.status, 403);
 });
+
+test('live account view is unconfigured without keys and no live mutation route exists', async t => {
+  const f = await api(t); const r = await (await fetch(`${f.url}/api/live/overview`)).json();
+  assert.equal(r.view, 'live'); assert.equal(r.configured, false); assert.equal(r.tradingEnabled, false);
+  const post = await fetch(`${f.url}/api/live/overview`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Local-Action': 'confirm' }, body: '{}' });
+  assert.notEqual(post.status, 200);
+});

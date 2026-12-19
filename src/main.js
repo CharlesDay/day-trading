@@ -3,6 +3,7 @@ import { loadConfig } from './config/index.js';
 import { migrate } from './db/migrate.js';
 import { Store } from './db/store.js';
 import { AlpacaBroker } from './broker/alpaca.js';
+import { createLiveView } from './broker/live-view.js';
 import { Engine } from './engine/index.js';
 import { createStreams } from './market/streams.js';
 import { createServer } from './api/server.js';
@@ -42,7 +43,7 @@ try {
     reconciling = true;
     engine.initialize().catch(() => {}).finally(() => { reconciling = false; });
   }, config.reconcileIntervalMs);
-  server = createServer({ engine, store, broker, config, streams, logger });
+  server = createServer({ engine, store, broker, liveView: createLiveView(config), config, streams, logger });
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(config.port, config.host, resolve); });
   logger.info({ event: 'listening', host: config.host, port: config.port, tradingEnabled: false });
   process.on('SIGTERM', () => shutdown('SIGTERM'));
