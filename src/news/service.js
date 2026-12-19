@@ -56,14 +56,16 @@ export function createNewsService({ broker, now = () => Date.now(), logger = con
     },
     async stop() { await stream?.stop(); stream = null; },
     status() { return stream?.status ?? 'stopped'; },
-    async articles({ symbol = '', limit = 30 } = {}) {
+    async articles({ symbol = '', limit = 30, start = null } = {}) {
       if (symbol && !SYMBOL.test(symbol)) throw new Error('Invalid news symbol');
       if (!Number.isSafeInteger(limit) || limit < 1 || limit > 50) throw new Error('News limit must be between 1 and 50');
+      if (start !== null && !Number.isFinite(Date.parse(start))) throw new Error('Invalid news start time');
       const matching = [...live.values()].filter(item => !symbol || item.symbols.includes(symbol));
       let historical;
       try {
-        historical = await cached(`news:${symbol}:${limit}`, async () => {
-          const query = new URLSearchParams({ sort: 'desc', limit: String(limit), ...(symbol ? { symbols: symbol } : {}) });
+        historical = await cached(`news:${symbol}:${limit}:${start ?? ''}`, async () => {
+          const query = new URLSearchParams({ sort: 'desc', limit: String(limit), ...(symbol ? { symbols: symbol } : {}),
+            ...(start ? { start } : {}) });
           const data = await broker.request(`/v1beta1/news?${query}`, { data: true });
           return { items: (data.news ?? []).map(normalizeArticle), fetchedAt: new Date(now()).toISOString() };
         });

@@ -40,3 +40,12 @@ test('adapter refuses truncated open orders and endpoint/mode mismatch', async (
   broker.config = { ...cfg(), tradingUrl: 'https://api.alpaca.markets' }; await assert.rejects(broker.account(), /mismatch/);
 });
 test('malformed broker numbers fail closed', () => assert.throws(() => normalizeOrder({ ...rawOrder, qty: null }), /Missing broker/));
+
+test('historical equity bars support SIP and split adjustments explicitly', async () => {
+  const broker = new AlpacaBroker(cfg(), { fetchImpl: async url => {
+    const u = new URL(url); assert.equal(u.searchParams.get('feed'), 'sip'); assert.equal(u.searchParams.get('adjustment'), 'split');
+    return Response.json({ bars: { SPY: [] }, next_page_token: null });
+  } });
+  await broker.bars('SPY', { timeframe: '1Day', feed: 'sip', adjustment: 'split' });
+  await assert.rejects(broker.bars('SPY', { feed: 'unknown' }), /Invalid historical/);
+});

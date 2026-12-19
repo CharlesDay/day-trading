@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { api } from './api.js';
   import Icon from './Icon.svelte';
+  import NewsIntelligence from './NewsIntelligence.svelte';
 
   let symbol = $state('');
   let enteredSymbol = $state('');
@@ -53,6 +54,7 @@
   });
 </script>
 
+<NewsIntelligence />
 <div class="news-layout">
   <section class="panel stories">
     <div class="panel-heading"><div><h2>Market headlines</h2><p class="caption mt-2">Latest available Alpaca news for {symbol || 'all symbols'} · refreshes every minute</p></div><button class="button secondary icon-button" onclick={refresh} disabled={loading} aria-label="Refresh market news"><Icon name="refresh"/></button></div>

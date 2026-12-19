@@ -95,3 +95,48 @@ test('strategy API saves completed runs and reopens their full ledger without br
   assert.equal((await fetch(`${f.url}/api/strategy/backtests/00000000-0000-0000-0000-000000000000`)).status, 404);
   assert.equal(f.broker.submissions, 0);
 });
+
+test('equity backtest API saves research results separately without broker orders', async t => {
+  const report = { parameters: { symbol: 'SPY', strategy: 'buy-and-hold' }, dataset: { symbol: 'SPY', bars: 3 },
+    result: { summary: { totalReturnPct: 5 }, trades: [{ pnl: 50 }], curve: [{ equity: 1000 }] } };
+  const f = await api(t, { equityBacktest: { config: () => ({ defaults: report.parameters }), run: async () => report } });
+  let saved;
+  f.store.saveBacktest = async run => (saved = { id: '12345678-1234-1234-1234-123456789abc', mode: 'paper',
+    strategy_id: run.strategyId, strategy_version: run.strategyVersion, dataset: run.dataset,
+    parameters: run.parameters, result: run.result, checks_requested: false });
+  f.store.backtests = async (_limit, _offset, strategyId) => strategyId === saved.strategy_id ? [{ ...saved,
+    result: { summary: saved.result.summary } }] : [];
+  f.store.backtest = async id => id === saved.id ? saved : undefined;
+  const response = await fetch(`${f.url}/api/strategy/equity/backtest`, { method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Local-Action': 'confirm' }, body: JSON.stringify(report.parameters) });
+  assert.equal(response.status, 200);
+  assert.equal(saved.strategy_id, 'equity-daily-research');
+  const history = await (await fetch(`${f.url}/api/strategy/equity/backtests`)).json();
+  assert.equal(history.runs[0].result.trades, undefined);
+  const detail = await (await fetch(`${f.url}/api/strategy/equity/backtests/${saved.id}`)).json();
+  assert.deepEqual(detail.run.result.trades, report.result.trades);
+  assert.equal((await fetch(`${f.url}/api/strategy/backtests/${saved.id}`)).status, 404);
+  assert.equal(f.broker.submissions, 0);
+});
+
+test('equity parameter search API saves separately and submits no orders', async t => {
+  const report = { parameters: { symbol: 'TSLA', grid: { trainPct: 70 } }, dataset: { bars: 100 },
+    result: { candidatesTested: 2, top: [{ shortWindow: 20, longWindow: 31, training: { returnPct: 90 } }] } };
+  const f = await api(t, { equitySweep: { config: () => ({ defaults: report.parameters.grid }), run: async () => report } });
+  let saved;
+  f.store.saveBacktest = async run => (saved = { id: '12345678-1234-1234-1234-123456789abc', mode: 'paper',
+    strategy_id: run.strategyId, strategy_version: run.strategyVersion, dataset: run.dataset,
+    parameters: run.parameters, result: run.result, checks_requested: false });
+  f.store.backtests = async (_limit, _offset, strategyId) => strategyId === saved.strategy_id ? [saved] : [];
+  f.store.backtest = async id => id === saved.id ? saved : undefined;
+  const response = await fetch(`${f.url}/api/strategy/equity/sweep`, { method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Local-Action': 'confirm' }, body: JSON.stringify({ values: { symbol: 'TSLA' } }) });
+  assert.equal(response.status, 200);
+  assert.equal(saved.strategy_id, 'equity-sma-sweep');
+  const history = await (await fetch(`${f.url}/api/strategy/equity/sweeps`)).json();
+  assert.equal(history.runs[0].result.candidatesTested, 2);
+  const detail = await (await fetch(`${f.url}/api/strategy/equity/sweeps/${saved.id}`)).json();
+  assert.equal(detail.run.result.top[0].longWindow, 31);
+  assert.equal((await fetch(`${f.url}/api/strategy/equity/backtests/${saved.id}`)).status, 404);
+  assert.equal(f.broker.submissions, 0);
+});
