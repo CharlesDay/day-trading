@@ -36,3 +36,5 @@ No live trading was activated or tested. No real brokerage order was submitted d
 Dashboard verification: SvelteKit production build and Svelte source check passed; local browser and same-origin API checks are included in the updated verification run. Real market-hours paper order acceptance remains pending.
 
 Read-only live account view: implemented and tested with a mocked live endpoint. Actual live credentials/account were not provided, so no real-account data was accessed. The dashboard explicitly reports that the live account is not connected. Live order submission remains disabled.
+
+Operating settings editor: Svelte form and API verified locally. Automated tests cover allowed/forbidden keys, validation, pending-restart safety, and PostgreSQL persistence. No settings were changed in the user's paper account during UI verification.

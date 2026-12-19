@@ -130,7 +130,9 @@ export class Engine {
         if (this.config.mode !== 'paper') throw new Error('Live start is unavailable in Phase 1');
         await this.reconcile();
         if ((await this.store.unresolved()).length) throw new Error('Unknown submissions require operator resolution');
-        if ((await this.store.state()).killSwitch) throw new Error('Clear the kill switch explicitly before starting');
+        const currentState = await this.store.state();
+        if (currentState.killSwitch) throw new Error('Clear the kill switch explicitly before starting');
+        if (currentState.settingsPending) throw new Error('Restart with npm start to apply saved settings before enabling entries');
         if (generation !== this.haltGeneration) throw new Error('Stop requested while starting');
       }
       const patch = action === 'kill-switch' ? { killSwitch: value, ...(value ? { enabled: false } : {}) } : { enabled: action === 'start' };

@@ -4,6 +4,7 @@
   import EquityChart from '../lib/EquityChart.svelte';
   import { money, signedMoney, number, time, shortTime, human, tone, terminal, orderData } from '../lib/format.js';
   import { api, exportCsv } from '../lib/api.js';
+  let editingSettings = $state(false); let settingsForm = $state({}); let settingsError = $state(''); let settingsSaving = $state(false);
   let accountView = $state('paper'); let liveData = $state(null); let liveError = $state(''); let liveLoading = $state(false);
   let data = $state(null); let error = $state(''); let refreshing = $state(false); let tab = $state('overview');
   let scope = $state('account'); let search = $state(''); let tradeFilter = $state('all'); let orderFilter = $state('all');
@@ -37,6 +38,16 @@
     if (view !== 'live') return;
     liveLoading = true; liveError = '';
     try { liveData = await api('/live/overview'); } catch (e) { liveError = e.message; } finally { liveLoading = false; }
+  }
+  async function editSettings() {
+    settingsError = '';
+    try { const settings = await api('/settings'); settingsForm = { ...settings.active, ...settings.saved }; editingSettings = true; }
+    catch (e) { settingsError = e.message; }
+  }
+  async function saveSettings() {
+    settingsSaving = true; settingsError = '';
+    try { await api('/settings', { values: settingsForm }); editingSettings = false; await refresh(); notice = { kind: 'success', text: 'Settings saved. Entries are stopped. Run npm start to apply the changes.' }; }
+    catch (e) { settingsError = e.message; } finally { settingsSaving = false; }
   }
   function navigate(id) { accountView = 'paper'; tab = id; selectedTrade = null; audit = null; window.location.hash = id; if (id === 'journal') refresh(); }
   onMount(() => {
@@ -200,7 +211,24 @@
             {#if data.signals.length}<div class="table-wrap"><table><thead><tr><th>Symbol / action</th><th>Reason</th><th>Strategy</th><th>Outcome</th><th>Received (CT)</th><th></th></tr></thead><tbody>{#each data.signals as signal}<tr><td><strong>{signal.payload.symbol}</strong><small>{human(signal.payload.action)}</small></td><td class="reason-cell">{signal.payload.reason}</td><td>{signal.payload.strategyId}<small>v{signal.payload.strategyVersion}</small></td><td><span class="badge" class:red={['risk_rejected','rejected','error','unknown'].includes(signal.status)}>{human(signal.status)}</span></td><td>{time(signal.created_at)}</td><td><button class="text-button" onclick={() => inspectSignal(signal.id)}>Inspect</button></td></tr>{/each}</tbody></table></div>{:else}<div class="empty-state"><div class="empty-icon"><Icon name="signal" size={30}/></div><h3>No signals yet</h3><p>A controlled paper order generates a signal. Its decision, risk checks, and outcome will be recorded here.</p><span class="caption mt-3">There is no autonomous strategy running.</span></div>{/if}
           </section>
         {:else if tab === 'risk'}
-          <div class="overview-grid"><section class="panel"><div class="panel-heading"><h2>Hard risk limits</h2><span class="badge green">ENFORCED ON EVERY ORDER</span></div><div class="risk-grid">{#each [['Maximum order',money(data.risk.MAX_ORDER_VALUE)],['Maximum position',money(data.risk.MAX_POSITION_VALUE)],['Portfolio exposure',money(data.risk.MAX_PORTFOLIO_EXPOSURE)],['Daily loss limit',money(data.risk.MAX_DAILY_LOSS)],['Orders per day',data.risk.MAX_TRADES_PER_DAY],['Maximum data age',`${data.risk.MAX_DATA_AGE_SECONDS} seconds`]] as [label, value]}<div><span>{label}</span><strong>{value}</strong></div>{/each}</div><div class="safeguards"><span><Icon name="check" size={16}/>Long-only</span><span><Icon name="check" size={16}/>No leverage</span><span><Icon name="check" size={16}/>Regular market hours</span><span><Icon name="check" size={16}/>{data.symbols.join(', ')} only</span></div><p class="panel-footnote">Limits come from .env and cannot be changed by a strategy or through this dashboard. Restart after configuration changes.</p></section>
+          <div class="overview-grid"><section class="panel"><div class="panel-heading"><h2>Hard risk limits</h2><div class="flex gap-3"><span class="badge green">ENFORCED ON EVERY ORDER</span><button class="button secondary" onclick={editSettings}>Edit settings</button></div></div><div class="risk-grid">{#each [['Maximum order',money(data.risk.MAX_ORDER_VALUE)],['Maximum position',money(data.risk.MAX_POSITION_VALUE)],['Portfolio exposure',money(data.risk.MAX_PORTFOLIO_EXPOSURE)],['Daily loss limit',money(data.risk.MAX_DAILY_LOSS)],['Orders per day',data.risk.MAX_TRADES_PER_DAY],['Maximum data age',`${data.risk.MAX_DATA_AGE_SECONDS} seconds`]] as [label, value]}<div><span>{label}</span><strong>{value}</strong></div>{/each}</div><div class="safeguards"><span><Icon name="check" size={16}/>Long-only</span><span><Icon name="check" size={16}/>No leverage</span><span><Icon name="check" size={16}/>Regular market hours</span><span><Icon name="check" size={16}/>{data.symbols.join(', ')} only</span></div><p class="panel-footnote">Saved settings override matching .env values after a restart. Credentials and live trading controls remain in the local .env file.</p>
+              {#if data.state.settingsPending}<div class="banner mt-4"><Icon name="info"/><p>Saved settings are pending. Entries are stopped. Run <code>npm start</code> to apply them.</p></div>{/if}
+              {#if editingSettings}
+                <form class="settings-form mt-5" onsubmit={event => { event.preventDefault(); saveSettings(); }}>
+                  <h3>Operating settings</h3><p class="caption mt-2">Saving stops entries. Changes take effect after <code>npm start</code>.</p>
+                  <div class="settings-grid mt-4">
+                    {#each [['MAX_ORDER_VALUE','Maximum order value ($)'],['MAX_POSITION_VALUE','Maximum position value ($)'],['MAX_PORTFOLIO_EXPOSURE','Portfolio exposure ($)'],['MAX_DAILY_LOSS','Maximum daily loss ($)'],['MAX_TRADES_PER_DAY','Maximum orders per day'],['MAX_DATA_AGE_SECONDS','Maximum data age (seconds)']] as [key,label]}
+                      <label>{label}<input type="number" min="0.000001" step={key === 'MAX_TRADES_PER_DAY' ? '1' : 'any'} required bind:value={settingsForm[key]}/></label>
+                    {/each}
+                    <label>Allowed symbols<input required bind:value={settingsForm.SYMBOLS} placeholder="QQQ,SPY"/></label>
+                    <label>Market data feed<select bind:value={settingsForm.MARKET_DATA_FEED}><option value="iex">IEX</option><option value="sip">SIP (requires entitlement)</option></select></label>
+                    <label>Candle interval<input required bind:value={settingsForm.BAR_TIMEFRAME} placeholder="1Min"/></label>
+                    <label>Reconcile interval (ms)<input type="number" min="1" step="1" required bind:value={settingsForm.RECONCILE_INTERVAL_MS}/></label>
+                  </div>
+                  {#if settingsError}<p class="negative mt-3" role="alert">{settingsError}</p>{/if}
+                  <div class="flex gap-3 mt-5"><button class="button primary" type="submit" disabled={settingsSaving}>{settingsSaving ? 'Saving…' : 'Save settings'}</button><button class="button secondary" type="button" onclick={() => editingSettings = false}>Cancel</button></div>
+                </form>
+              {/if}</section>
             <section class="panel"><h2>Execution controls</h2><div class="control-block"><strong>Paper entries {data.state.enabled ? 'enabled' : 'stopped'}</strong><p>Reductions remain subject to hard risk checks.</p><button class="button secondary full" disabled={!data.connected || data.mode !== 'paper' || data.state.killSwitch} onclick={() => confirm(data.state.enabled ? 'stop' : 'start')}><Icon name={data.state.enabled ? 'pause' : 'play'} size={16}/>{data.state.enabled ? 'Stop new entries' : 'Enable paper entries'}</button></div><div class="control-block emergency"><strong>Emergency stop {data.state.killSwitch ? 'active' : 'ready'}</strong><p>Blocks new exposure across restarts. Does not cancel orders or close positions.</p><button class="button danger full" onclick={() => confirm(data.state.killSwitch ? 'clear' : 'kill')}><Icon name="stop" size={17}/>{data.state.killSwitch ? 'Clear emergency stop' : 'Activate emergency stop'}</button></div></section></div>
           <section class="panel mt-6"><div class="panel-heading"><h2>System connections</h2><button class="text-button" onclick={refresh}>Refresh status</button></div><div class="connections-grid">{#each [['Broker reconciliation',data.connected ? 'Current' : 'Not current'],['Market data stream',human(data.streams.market)],['Order update stream',human(data.streams.orders)],['Data feed',data.feed.toUpperCase() + ' · equities']] as [label,value]}<div><span>{label}</span><strong>{value}</strong></div>{/each}</div><p class="panel-footnote">IEX is one exchange, not the full consolidated market. Prices and volume can differ from other feeds.</p></section>
           <section class="panel mt-6"><h2>Recent operational events</h2>{#if data.events.length}<div class="event-list">{#each data.events.slice(0, 12) as event}<div><span class="event-marker"></span><strong>{human(event.kind)}</strong><span>{event.data.message ?? event.data.action ?? event.data.event ?? 'Recorded by the engine'}</span><time>{time(event.created_at)}</time></div>{/each}</div>{:else}<p class="caption mt-5">Operational events will appear as controls are used and the engine reconciles.</p>{/if}</section>

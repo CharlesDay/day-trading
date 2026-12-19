@@ -1,5 +1,6 @@
 import pg from 'pg';
 import { loadConfig } from './config/index.js';
+import { validateEditable } from './config/editable.js';
 import { migrate } from './db/migrate.js';
 import { Store } from './db/store.js';
 import { AlpacaBroker } from './broker/alpaca.js';
@@ -7,7 +8,7 @@ import { createLiveView } from './broker/live-view.js';
 import { Engine } from './engine/index.js';
 import { createStreams } from './market/streams.js';
 import { createServer } from './api/server.js';
-const config = loadConfig();
+let config = loadConfig();
 const log = (level, data) => console.log(JSON.stringify({ timestamp: new Date().toISOString(), level, mode: config.mode, ...data }));
 const logger = { info: data => log('info', data), error: data => log('error', data) };
 const client = new pg.Client({ connectionString: config.databaseUrl, connectionTimeoutMillis: 5000, statement_timeout: 15000 });
@@ -29,6 +30,12 @@ try {
   await client.connect();
   store = new Store(client, config.mode);
   await store.acquire(migrate);
+  const savedSettings = (await store.state()).settings ?? {};
+  if (Object.keys(savedSettings).length) {
+    validateEditable(savedSettings);
+    config = loadConfig({ ...process.env, ...savedSettings });
+    await store.setState({ settingsPending: false });
+  }
   const broker = new AlpacaBroker(config);
   engine = new Engine({ broker, store, config, logger });
   client.on('error', () => { engine.reconciled = false; shutdown('database_connection_lost', 1); });

@@ -26,6 +26,14 @@ test('PostgreSQL migrations, executor exclusion, audit persistence and restart r
     assert.equal((await client.query('SELECT count(*) FROM schema_migrations')).rows[0].count, '2');
   });
   store = new Store(client, 'paper'); await store.acquire();
+  await t.test('paper settings persist separately from runtime controls', async () => {
+    await store.setState({ settings: { MAX_ORDER_VALUE: '250', SYMBOLS: 'QQQ,SPY' }, settingsPending: true, enabled: false });
+    const saved = await store.state();
+    assert.equal(saved.settings.MAX_ORDER_VALUE, '250');
+    assert.equal(saved.settingsPending, true);
+    await store.setState({ settingsPending: false });
+    assert.equal((await store.state()).settings.SYMBOLS, 'QQQ,SPY');
+  });
   await t.test('second executor cannot acquire ownership', async () => {
     other = await connect(); const second = new Store(other, 'paper');
     await store.setState({ enabled: true });

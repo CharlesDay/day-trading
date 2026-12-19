@@ -93,3 +93,7 @@ Paper controls are explicit: start/stop entries, emergency stop, cancel an open 
 ### Viewing a live Alpaca account
 
 The top bar now switches between **Paper** and **Live** account views. Live is strictly read-only: it shows current equity, cash, positions, and open orders, with no live order controls. Add separate `ALPACA_LIVE_KEY` and `ALPACA_LIVE_SECRET` to the ignored `.env` file after opening a live Alpaca brokerage account, then run `npm start`. Leave `TRADING_MODE=paper` and `LIVE_TRADING_ENABLED=false`. Never paste keys into chat or commit `.env`. The live view does not activate real-money trading or route strategy signals to the live account. Paper data and audit history stay separate.
+
+### Editing operating settings
+
+Open **Risk & controls → Edit settings** to change order, position, exposure, daily-loss, trade-count, and data-age limits. The same form edits allowed symbols, IEX/SIP feed, candle interval, and reconciliation interval. Settings are validated with the startup validator and saved in PostgreSQL for the paper environment. Saving stops new entries; run `npm start` to apply them. The risk screen shows pending changes, and entries cannot be re-enabled until restart. Saved values override the corresponding `.env` values at startup. `.env` remains the place for Alpaca credentials, database connection, process host/port, and the live-trading gate; those sensitive or process-level settings are intentionally unavailable in the browser. Shorting and leverage are unsupported in this phase.

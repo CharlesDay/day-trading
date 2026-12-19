@@ -2,6 +2,7 @@ import http from 'node:http';
 import { serveUi } from './static.js';
 import { createDashboard } from '../reporting/dashboard.js';
 import { buildJournal } from '../reporting/journal.js';
+import { editableValues, validateEditable, EDITABLE_KEYS } from '../config/editable.js';
 import { randomUUID } from 'node:crypto';
 import Decimal from 'decimal.js';
 import { chicagoTime } from '../time.js';
@@ -37,6 +38,7 @@ export function createServer({ engine, store, broker, liveView = null, config, s
         if (path === '/health') return reply(200, { status: 'alive' });
         if (path === '/openapi.json') return reply(200, openapi());
         const result = await engine.run(async () => {
+          if (path === '/settings') { const state = await store.state(); return { active: editableValues(config), saved: state.settings ?? {}, pendingRestart: Boolean(state.settingsPending), editableKeys: EDITABLE_KEYS, note: 'Changes apply after npm start. Credentials and trading mode stay in .env.' }; }
           if (path === '/live/overview') return liveView ? { view: 'live', tradingEnabled: false, snapshot: await liveView.snapshot() } : { view: 'live', tradingEnabled: false, configured: false, snapshot: null };
           if (path === '/dashboard') return dashboard();
           if (path === '/journal') {
@@ -104,7 +106,12 @@ export function createServer({ engine, store, broker, liveView = null, config, s
       if (!body || Array.isArray(body) || typeof body !== 'object') fail('JSON object required');
       if (config.mode !== 'paper' && !['/trading/stop', '/trading/kill-switch'].includes(path)) fail('Live operations unavailable in Phase 1', 403);
       let data;
-      if (path === '/trading/start' || path === '/trading/stop') data = await engine.control(path.split('/').at(-1));
+      if (path === '/settings') {
+        if (config.mode !== 'paper') fail('Settings can only be edited while paper execution is selected', 403);
+        const state = await engine.control('stop');
+        const merged = validateEditable(body.values, process.env, state.settings ?? {});
+        data = await engine.run(async () => { await store.setState({ settings: merged, settingsPending: true, enabled: false }); await store.event('settings_updated', { keys: Object.keys(body.values), restartRequired: true }); return { saved: merged, restartRequired: true, tradingEnabled: false }; });
+      } else if (path === '/trading/start' || path === '/trading/stop') data = await engine.control(path.split('/').at(-1));
       else if (path === '/trading/kill-switch') {
         if (typeof body.enabled !== 'boolean') fail('enabled must be a boolean');
         data = await engine.control('kill-switch', body.enabled);
@@ -125,10 +132,10 @@ export function createServer({ engine, store, broker, liveView = null, config, s
   return server;
 }
 export function openapi() {
-  const reads = ['/live/overview', '/dashboard', '/journal', '/health', '/ready', '/status', '/account', '/positions', '/orders', '/trades', '/signals', '/strategies',
+  const reads = ['/settings', '/live/overview', '/dashboard', '/journal', '/health', '/ready', '/status', '/account', '/positions', '/orders', '/trades', '/signals', '/strategies',
     '/performance', '/risk/status', '/clock', '/calendar', '/market/latest', '/market/bars', '/broker/orders',
     '/audit/decisions', '/audit/risk', '/audit/order-events', '/audit/events', '/audit/snapshots', '/audit/sessions'];
-  const writes = ['/trading/start', '/trading/stop', '/trading/kill-switch', '/test/signals', '/positions/close', '/orders/cancel', '/reconcile'];
+  const writes = ['/settings', '/trading/start', '/trading/stop', '/trading/kill-switch', '/test/signals', '/positions/close', '/orders/cancel', '/reconcile'];
   return { openapi: '3.1.0', info: { title: 'Local paper trading management API', version: '0.1.0' },
     servers: [{ url: 'http://127.0.0.1:3000' }],
     paths: Object.fromEntries([...reads.map(p => [p, { get: { responses: { 200: { description: 'Operational response including active mode' }, 503: { description: 'Dependency unavailable' } } } }]),

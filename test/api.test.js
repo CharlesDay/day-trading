@@ -42,3 +42,14 @@ test('live account view is unconfigured without keys and no live mutation route 
   const post = await fetch(`${f.url}/api/live/overview`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Local-Action': 'confirm' }, body: '{}' });
   assert.notEqual(post.status, 200);
 });
+
+test('settings are validated, persisted as pending and stop paper entries', async t => {
+  const f = await api(t);
+  const headers = { 'Content-Type': 'application/json', 'X-Local-Action': 'confirm' };
+  const post = values => fetch(`${f.url}/api/settings`, { method: 'POST', headers, body: JSON.stringify({ values }) });
+  assert.equal((await post({ ALPACA_LIVE_KEY: 'x' })).status, 400);
+  assert.equal((await post({ MAX_ORDER_VALUE: 250 })).status, 200);
+  const settings = await (await fetch(`${f.url}/api/settings`)).json();
+  assert.equal(settings.saved.MAX_ORDER_VALUE, '250'); assert.equal(settings.pendingRestart, true);
+  assert.equal((await f.store.state()).enabled, false);
+});

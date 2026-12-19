@@ -106,3 +106,8 @@ test('a start already in progress cannot clear a newer emergency stop', async ()
   await assert.rejects(f.engine.control('start'), /Stop requested/); await stop;
   assert.equal(f.engine.entryHalt, true); assert.equal((await f.store.state()).enabled, false);
 });
+test('paper entries cannot restart while edited settings are pending', async () => {
+  const f = fixture(); await f.store.setState({ settingsPending: true, enabled: false });
+  await assert.rejects(f.engine.control('start'), /Restart with npm start/);
+  assert.equal((await f.store.state()).enabled, false);
+});
