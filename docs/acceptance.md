@@ -7,8 +7,8 @@ Verified December 18, 2026. **Phase 1 is not yet fully accepted:** actual Alpaca
 | Area | Evidence |
 | --- | --- |
 | JavaScript syntax | `npm run check` passed |
-| Mocked suite | `npm test`: 71 passed, zero failed/skipped; external networking blocked |
-| Real PostgreSQL | `npm run test:db`: seven integration subtests plus parent test passed on PostgreSQL 17 |
+| Mocked suite | `npm test`: 95 passed, zero failed/skipped; external networking blocked |
+| Real PostgreSQL | `npm run test:db`: nine integration subtests plus parent test passed on PostgreSQL 17 |
 | SQL migrations | Applied on real PostgreSQL; repeat application creates no duplicate migration |
 | Single executor | A second connection cannot acquire the lock or change the first executor's controls |
 | Durable execution | Signals, decisions, risk context, order transitions and fills persisted and queried |
@@ -25,11 +25,11 @@ The PostgreSQL integration suite found and verified a fix for array-to-JSON seri
 
 ## Pending actual paper acceptance
 
-- Add paper keys in ignored `.env` and recreate the engine container.
-- Verify account/buying power, QQQ historical/current data, clock/calendar and both authenticated stream subscriptions with the selected entitlement.
 - During regular market hours, execute the explicit controlled paper-order test; confirm the entry fill, position, closing fill and zero position.
 - Restart with broker-backed state and confirm reconciliation against the real paper account without duplicate orders.
 - Verify actual Alpaca cancellation, rejection and partial-fill behavior when these states occur; automated tests currently simulate them.
+
+Read-only paper checks completed December 18, 2026: distinct paper credentials were configured in the ignored `.env`; the Alpaca paper account reported `ACTIVE`, a QQQ latest quote and 414 historical bars were returned, local readiness was HTTP 200, and market and order streams both reported `subscribed`. The broker calendar returned the December 21–23 regular sessions and a December 24 early close at 13:00 ET. Trading remained stopped. The broker clock reported the market closed and next open Monday, December 21, 2026 at 09:30 ET. `PAPER_ORDER_TEST=true npm run test:paper:orders` exited at its market-hours precheck without submitting an order. Account and buying-power values were inspected by the read-only smoke check but are omitted from this document. The actual order lifecycle remains to be verified.
 
 No live trading was activated or tested. No real brokerage order was submitted during implementation. Future phases remain unimplemented. The implementation deliberately limits Phase 1 to whole-share long-only unleveraged DAY equity orders; longer-term needs and operational limitations are documented in `architecture.md`.
 
