@@ -28,7 +28,7 @@ async function jsonBody(req) {
   try { return JSON.parse(body || '{}'); } catch { fail('Invalid JSON'); }
 }
 export function createServer({ engine, store, broker, liveView = null, paperView = null, onRestart = () => {}, config, streams, logger,
-  backtest = createBacktestService(), equityBacktest = null }) {
+  backtest = createBacktestService(), equityBacktest = null, runner = null }) {
   const equityResearch = equityBacktest ?? createEquityBacktestService({ broker });
   const news = createNewsService({ broker, logger });
   news.start();
@@ -52,6 +52,10 @@ export function createServer({ engine, store, broker, liveView = null, paperView
         if (path === '/openapi.json') return reply(200, openapi());
         if (path === '/strategy/backtest/config') return reply(200, { backtest: await backtest.config() });
         if (path === '/strategy/equity/config') return reply(200, { backtest: equityResearch.config() });
+        if (path === '/strategy/runner') {
+          if (!runner) fail('Parameter runner is unavailable', 503);
+          return reply(200, { runner: await engine.run(() => runner.status()) });
+        }
         if (path === '/news' || path === '/news/movers' || path === '/news/watchlist') {
           if (!config.key) fail('Connect an Alpaca account to load market news', 503);
         }
@@ -159,7 +163,11 @@ export function createServer({ engine, store, broker, liveView = null, paperView
       if (!body || Array.isArray(body) || typeof body !== 'object') fail('JSON object required');
       if (config.mode !== 'paper' && !['/trading/stop', '/trading/kill-switch', '/trading/environment', '/strategy/backtest', '/strategy/equity/backtest'].includes(path)) fail('Live operations unavailable in Phase 1', 403);
       let data;
-      if (path === '/strategy/equity/backtest') {
+      if (path === '/strategy/runner') {
+        if (!runner) fail('Parameter runner is unavailable', 503);
+        data = await engine.run(() => runner.configure(body));
+      }
+      else if (path === '/strategy/equity/backtest') {
         const report = await equityResearch.run(body);
         const saved = await engine.run(() => store.saveBacktest({ strategyId: equityDescriptor.id,
           strategyVersion: equityDescriptor.version, dataset: report.dataset, parameters: report.parameters,
@@ -222,10 +230,10 @@ export function createServer({ engine, store, broker, liveView = null, paperView
   return server;
 }
 export function openapi() {
-  const reads = ['/settings', '/strategy/backtest/config', '/strategy/backtests', '/strategy/backtests/{id}', '/strategy/equity/config', '/strategy/equity/backtests', '/strategy/equity/backtests/{id}', '/news', '/news/movers', '/news/watchlist', '/paper/overview', '/live/overview', '/dashboard', '/journal', '/health', '/ready', '/status', '/account', '/positions', '/orders', '/trades', '/signals', '/strategies',
+  const reads = ['/settings', '/strategy/runner', '/strategy/backtest/config', '/strategy/backtests', '/strategy/backtests/{id}', '/strategy/equity/config', '/strategy/equity/backtests', '/strategy/equity/backtests/{id}', '/news', '/news/movers', '/news/watchlist', '/paper/overview', '/live/overview', '/dashboard', '/journal', '/health', '/ready', '/status', '/account', '/positions', '/orders', '/trades', '/signals', '/strategies',
     '/performance', '/risk/status', '/clock', '/calendar', '/market/latest', '/market/bars', '/broker/orders',
     '/audit/decisions', '/audit/risk', '/audit/order-events', '/audit/events', '/audit/snapshots', '/audit/sessions'];
-  const writes = ['/strategy/backtest', '/trading/environment', '/settings', '/trading/start', '/trading/stop', '/trading/kill-switch', '/test/signals', '/positions/close', '/orders/cancel', '/reconcile'];
+  const writes = ['/strategy/runner', '/strategy/backtest', '/trading/environment', '/settings', '/trading/start', '/trading/stop', '/trading/kill-switch', '/test/signals', '/positions/close', '/orders/cancel', '/reconcile'];
   return { openapi: '3.1.0', info: { title: 'Local paper trading management API', version: '0.1.0' },
     servers: [{ url: 'http://127.0.0.1:3000' }],
     paths: Object.fromEntries([...reads.map(p => [p, { get: { responses: { 200: { description: 'Operational response including active mode' }, 503: { description: 'Dependency unavailable' } } } }]),

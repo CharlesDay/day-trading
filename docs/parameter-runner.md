@@ -1,0 +1,20 @@
+# Five-minute parameter strategy runner
+
+Open **Strategy runner** in the local dashboard. This is an independent SPY stock/ETF strategy. Its settings and evaluation history are stored in PostgreSQL, separately from historical backtest runs and the news feed.
+
+## Rules and settings
+
+- Consume Alpaca one-minute bars from the configured IEX or SIP market stream. Form a five-minute candle only when all five one-minute bars are present. A partial or stale candle cannot trigger an order.
+- Warm up the short and long simple moving averages using completed candles from the **same New York regular session**. The defaults are 6 and 18 five-minute closes. A cross above proposes a buy when flat; a cross below proposes a close of a runner-owned position.
+- New buys are allowed from 09:45 through 15:00 ET by default. The runner tries to close its remaining position at 15:55 ET. An unexpected overnight runner position is proposed for close at the next regular open. Broker or network failures can prevent a timely exit and require operator review.
+- `maxNotionalUsd` is an order budget, not a loss amount. Whole-share quantity is the floor of this budget divided by the latest price plus a 2% valuation buffer. If it cannot buy one share, the evaluation is held. The existing platform risk checks can still reject an order.
+
+**Off** does nothing. **Observe** records each evaluated bar and its proposed action without submitting an order. **Paper** sends eligible signals through the existing signal, risk, durable order intent, broker and reconciliation path. The runner never uses the news feed and has no live-order path. The paper mode is locked until the separate paper lifecycle acceptance passes and `PAPER_STRATEGY_ENABLED=true` is set in the ignored `.env` file followed by `npm start`. The platform's paper entry control must also be enabled for new buys. An explicit close can pass while entries are stopped, subject to its own risk checks.
+
+The selected ticker must be in **Risk & controls → Allowed symbols**. New local setups include `QQQ,SPY`; existing `.env` or saved operating settings may still allow only QQQ. Save the operating setting and restart before turning on SPY observation.
+
+## Auditing and limits
+
+`GET /api/strategy/runner` returns the saved config, run state, and 30 recent evaluations. `POST /api/strategy/runner` saves `{ "state": "off|observe|paper", "values": { ... } }` with the usual local confirmation header. Every config update increments a version and starts with the next completed bar. Evaluations, reasons and outcomes are persisted. Paper signals carry deterministic IDs and a settings snapshot for retry safety. The runner refuses to manage a broker position whose quantity differs from its own recorded fills.
+
+This is an intraday strategy implementation, **not** the daily moving-average simulator and not a historical performance claim. Before paper orders are enabled, test the exact five-minute rules on historical SPY data, compare bar coverage across IEX and SIP, and complete the one-share paper order round trip. Alpaca paper fills simulate rather than guarantee live fills; see [paper trading limitations](https://docs.alpaca.markets/us/docs/paper-trading).

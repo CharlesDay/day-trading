@@ -1,0 +1,89 @@
+<script>
+  import { onMount } from 'svelte';
+  import { api } from './api.js';
+  import HelpTip from './HelpTip.svelte';
+
+  const tips = {
+    symbol: 'Stock or ETF watched by this runner. It must also be in Allowed symbols so the market stream and risk engine can use it.',
+    shortWindow: 'Number of completed five-minute closes in the faster same-day moving average. A buy is proposed when it crosses above the longer average.',
+    longWindow: 'Number of completed five-minute closes in the slower same-day moving average. The runner waits for this many candles plus one before evaluating a cross.',
+    maxNotionalUsd: 'Maximum dollars for a new buy, including a 2% price buffer. It must cover at least one whole share and remain within the active order risk limit. This is an order budget, not a fixed loss limit.',
+    entryStart: 'First New York time when an upward cross may create a new buy. Five-minute candles must be complete.',
+    entryEnd: 'Last New York time when a new buy is allowed. A downward cross can still close a runner-owned position later.',
+    forceExit: 'New York time when the runner tries to close its own remaining position before the regular session ends. Broker or network problems can prevent the exit.',
+    state: 'Off does nothing. Observe records signals without orders. Paper can submit through the existing risk engine only after the separate paper strategy gate is enabled.',
+  };
+  let status = $state(null);
+  let values = $state(null);
+  let state = $state('off');
+  let mode = $state('paper');
+  let loading = $state(false);
+  let saving = $state(false);
+  let error = $state('');
+  let message = $state('');
+
+  function shown(value) {
+    if (!value) return '—';
+    return new Date(value).toLocaleString('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
+  }
+  async function load(initialize = false) {
+    if (loading) return;
+    loading = true;
+    try {
+      const response = await api('/strategy/runner');
+      status = response.runner;
+      mode = response.mode;
+      if (initialize || !values) { values = { ...status.values }; state = status.state; }
+      error = '';
+    } catch (e) { error = e.message; }
+    finally { loading = false; }
+  }
+  async function save(event) {
+    event.preventDefault();
+    if (saving) return;
+    saving = true; error = ''; message = '';
+    try {
+      await api('/strategy/runner', { state, values });
+      await load(true);
+      message = `Runner saved in ${state} mode. New settings apply to future candles.`;
+    } catch (e) { error = e.message; }
+    finally { saving = false; }
+  }
+  onMount(() => {
+    load(true);
+    const timer = setInterval(() => load(false), 15000);
+    return () => clearInterval(timer);
+  });
+</script>
+
+<section class="panel runner-panel mt-6">
+  <div class="panel-heading"><div><h2>SPY parameter runner</h2><p class="caption mt-2">Five-minute, same-session moving-average signals. Observe first; paper mode uses the platform risk checks.</p></div><span class="badge" class:green={status?.state === 'observe'} class:red={status?.state === 'paper'}>{status?.state?.toUpperCase() ?? 'LOADING'}</span></div>
+  {#if error}<p class="runner-error" role="alert">{error}</p>{/if}
+  {#if message}<p class="runner-message" role="status">{message}</p>{/if}
+  {#if status && values}
+    <div class="runner-status"><span>Version {status.version}</span><span>{status.symbolSubscribed ? 'Ticker subscribed' : 'Ticker not in Allowed symbols'}</span><span>{status.tradingEnabled ? 'Paper entries enabled' : 'Paper entries stopped'}</span><span>{status.paperStrategyEnabled ? 'Paper strategy gate enabled' : 'Paper strategy gate locked'}</span></div>
+    {#if !status.symbolSubscribed}<p class="caption mt-3">Add {status.values.symbol} under <a href="#risk">Risk &amp; controls → Allowed symbols</a>, save, then restart the app before observing it.</p>{/if}
+    {#if !status.paperStrategyEnabled}<p class="caption mt-3">Paper execution requires a completed paper order round trip, <code>PAPER_STRATEGY_ENABLED=true</code> in the ignored .env, and a restart. Observation mode is available now.</p>{/if}
+    <form onsubmit={save} class="runner-form">
+      <div class="runner-grid">
+        <div class="runner-field"><div class="field-title"><label for="runner-symbol">Ticker</label><HelpTip text={tips.symbol}/></div><input id="runner-symbol" required maxlength="10" bind:value={values.symbol}/></div>
+        <div class="runner-field"><div class="field-title"><label for="runner-short">Short average · candles</label><HelpTip text={tips.shortWindow}/></div><input id="runner-short" type="number" required min="2" max="60" step="1" bind:value={values.shortWindow}/></div>
+        <div class="runner-field"><div class="field-title"><label for="runner-long">Long average · candles</label><HelpTip text={tips.longWindow}/></div><input id="runner-long" type="number" required min="2" max="60" step="1" bind:value={values.longWindow}/></div>
+        <div class="runner-field"><div class="field-title"><label for="runner-budget">Max buy budget · USD</label><HelpTip text={tips.maxNotionalUsd}/></div><input id="runner-budget" type="number" required min="1" max="100000" step="1" bind:value={values.maxNotionalUsd}/></div>
+        <div class="runner-field"><div class="field-title"><label for="runner-entry-start">Entry start · ET</label><HelpTip text={tips.entryStart}/></div><input id="runner-entry-start" type="time" required step="300" bind:value={values.entryStart}/></div>
+        <div class="runner-field"><div class="field-title"><label for="runner-entry-end">Entry end · ET</label><HelpTip text={tips.entryEnd}/></div><input id="runner-entry-end" type="time" required step="300" bind:value={values.entryEnd}/></div>
+        <div class="runner-field"><div class="field-title"><label for="runner-force-exit">Forced exit · ET</label><HelpTip text={tips.forceExit}/></div><input id="runner-force-exit" type="time" required step="300" bind:value={values.forceExit}/></div>
+        <div class="runner-field"><div class="field-title"><label for="runner-state">Mode</label><HelpTip text={tips.state}/></div><select id="runner-state" bind:value={state}><option value="off">Off</option><option value="observe">Observe signals</option><option value="paper" disabled={!status.paperStrategyEnabled}>Paper orders</option></select></div>
+      </div>
+      <button class="button primary mt-5" type="submit" disabled={saving || mode !== 'paper'}>{saving ? 'Saving…' : 'Save runner settings'}</button>
+    </form>
+    <div class="runner-audit"><h3>Recent evaluations</h3>
+      {#if status.recent.length}<div class="runner-rows">{#each status.recent as item}<div><span>{shown(item.bar_at)}</span><strong>{item.action}</strong><span>{item.reason}</span><small>{item.outcome}</small></div>{/each}</div>
+      {:else}<p class="caption mt-3">No candles evaluated yet. Observe mode records decisions during regular market hours after the moving averages warm up.</p>{/if}
+    </div>
+  {/if}
+</section>
+
+<style>
+  .runner-panel{min-width:0}.runner-status{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}.runner-status span{border:1px solid #40535c;border-radius:999px;padding:5px 9px;color:#bfd0d1;font-size:11px}.runner-form{margin-top:22px}.runner-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px}.runner-field .field-title{display:flex;align-items:center;gap:7px;color:#9aadb6;font-size:11px}.runner-field input,.runner-field select{display:block;width:100%;margin-top:7px;border:1px solid #42535d;border-radius:6px;background:#152129;color:#e7f0ee;padding:9px}.runner-error{color:#ffafb4;margin-top:14px;font-size:12px}.runner-message{color:#8ee0ac;margin-top:14px;font-size:12px}.runner-audit{margin-top:28px;border-top:1px solid #34444c;padding-top:20px}.runner-audit h3{font-size:14px;color:#e0eae8}.runner-rows{margin-top:10px}.runner-rows>div{display:grid;grid-template-columns:125px 75px minmax(0,1fr) 110px;gap:10px;align-items:start;border-top:1px solid #304049;padding:11px 0;font-size:11px;color:#b5c5c8}.runner-rows strong{color:#e2eeec}.runner-rows small{text-align:right;color:#91a6ae}@media(max-width:700px){.runner-grid{grid-template-columns:1fr}.runner-rows>div{grid-template-columns:1fr auto}.runner-rows>div span:nth-of-type(2){grid-column:1/-1}.runner-rows small{text-align:left}}
+</style>

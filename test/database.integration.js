@@ -23,7 +23,8 @@ test('PostgreSQL migrations, executor exclusion, audit persistence and restart r
   });
   await t.test('migrations apply once and are repeatable', async () => {
     await migrate(client); await migrate(client);
-    assert.equal((await client.query('SELECT count(*) FROM schema_migrations')).rows[0].count, '4');
+    assert.ok(Number((await client.query('SELECT count(*) FROM schema_migrations')).rows[0].count) >= 5);
+    assert.equal((await client.query("SELECT count(*) FROM schema_migrations WHERE version='005_parameter_runner.sql'")).rows[0].count, '1');
     assert.equal((await client.query('SELECT active_mode FROM environment_selection WHERE id=1')).rows[0].active_mode, 'paper');
   });
   store = new Store(client, 'paper'); await store.acquire();

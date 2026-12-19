@@ -17,6 +17,7 @@ export function loadConfig(env = process.env) {
   if (!['paper', 'live'].includes(mode)) throw new Error('TRADING_MODE must be paper or live');
   if (env.ALPACA_BASE_URL || env.APCA_API_BASE_URL) throw new Error('Endpoint overrides are forbidden');
   const enabled = bool(env, 'LIVE_TRADING_ENABLED');
+  const paperStrategyEnabled = bool(env, 'PAPER_STRATEGY_ENABLED');
   if (mode === 'live' && !enabled) throw new Error('Set LIVE_TRADING_ENABLED=true in .env, then restart the app');
   if (mode === 'live' && (env.NODE_ENV === 'test' || env.NODE_TEST_CONTEXT)) {
     throw new Error('Live mode is unavailable under a test runner');
@@ -50,7 +51,7 @@ export function loadConfig(env = process.env) {
   }
   const port = positive(env, 'PORT', 3000);
   if (!Number.isInteger(port) || port > 65535) throw new Error('Invalid PORT');
-  return Object.freeze({ mode, key, secret, liveView: liveViewKey ? { key: liveViewKey, secret: liveViewSecret } : null, risk, symbols: [...new Set(symbols)], feed, timeframe, host, port,
+  return Object.freeze({ mode, key, secret, paperStrategyEnabled, liveView: liveViewKey ? { key: liveViewKey, secret: liveViewSecret } : null, risk, symbols: [...new Set(symbols)], feed, timeframe, host, port,
     databaseUrl: env.DATABASE_URL ?? 'postgres://trading:local_only@localhost:5432/trading',
     reconcileIntervalMs: positive(env, 'RECONCILE_INTERVAL_MS', 15000),
     tradingUrl: mode === 'paper' ? 'https://paper-api.alpaca.markets' : 'https://api.alpaca.markets',
