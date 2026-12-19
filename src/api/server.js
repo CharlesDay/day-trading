@@ -214,6 +214,7 @@ export function createServer({ engine, store, broker, liveView = null, paperView
       else if (path === '/assistant/chatgpt/connect') data = await auth.begin({ port: Number(req.headers.host.split(':')[1] ?? 80), clientId: body.clientId ?? null });
       else if (path === '/assistant/chatgpt/disconnect') data = await auth.disconnect();
       else if (path === '/assistant/provider') data = await auth.selectProvider(body.provider, body.clientId ?? null);
+      else if (path === '/orders/preview') data = await engine.previewPaperOrder(body);
       else if (path === '/news/assessments') data = assessmentRecord(await intelligence.assess(body.symbol));
       else if (/^\/news\/assessments\/[0-9a-f-]{36}\/analyze$/i.test(path)) {
         data = assessmentRecord(await intelligence.analyze(path.split('/')[3]));
@@ -304,7 +305,7 @@ export function openapi() {
   const reads = ['/settings', '/strategy/runner', '/strategy/backtest/config', '/strategy/backtests', '/strategy/backtests/{id}', '/strategy/equity/config', '/strategy/equity/backtests', '/strategy/equity/backtests/{id}', '/strategy/equity/sweep/config', '/strategy/equity/sweeps', '/strategy/equity/sweeps/{id}', '/news', '/news/movers', '/news/watchlist', '/news/assessments', '/assistant/status', '/paper/acceptance', '/paper/overview', '/live/overview', '/dashboard', '/journal', '/health', '/ready', '/status', '/account', '/positions', '/orders', '/trades', '/signals', '/strategies',
     '/performance', '/risk/status', '/clock', '/calendar', '/market/latest', '/market/bars', '/broker/orders',
     '/audit/decisions', '/audit/risk', '/audit/order-events', '/audit/events', '/audit/snapshots', '/audit/sessions'];
-  const writes = ['/strategy/runner', '/strategy/backtest', '/strategy/equity/backtest', '/strategy/equity/sweep', '/news/assessments', '/news/assessments/{id}/analyze', '/news/assessments/{id}/review', '/news/assessments/{id}/submit', '/news/assessments/{id}/close', '/assistant/chat', '/assistant/chatgpt/connect', '/assistant/chatgpt/disconnect', '/assistant/provider', '/paper/acceptance/record', '/trading/environment', '/settings', '/trading/start', '/trading/stop', '/trading/kill-switch', '/test/signals', '/positions/close', '/orders/cancel', '/reconcile'];
+  const writes = ['/strategy/runner', '/strategy/backtest', '/strategy/equity/backtest', '/strategy/equity/sweep', '/news/assessments', '/news/assessments/{id}/analyze', '/news/assessments/{id}/review', '/news/assessments/{id}/submit', '/news/assessments/{id}/close', '/assistant/chat', '/assistant/chatgpt/connect', '/assistant/chatgpt/disconnect', '/assistant/provider', '/orders/preview', '/paper/acceptance/record', '/trading/environment', '/settings', '/trading/start', '/trading/stop', '/trading/kill-switch', '/test/signals', '/positions/close', '/orders/cancel', '/reconcile'];
   return { openapi: '3.1.0', info: { title: 'Local paper trading management API', version: '0.1.0' },
     servers: [{ url: 'http://127.0.0.1:3000' }],
     paths: Object.fromEntries([...reads.map(p => [p, { get: { responses: { 200: { description: 'Operational response including active mode' }, 503: { description: 'Dependency unavailable' } } } }]),

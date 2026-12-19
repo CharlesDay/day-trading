@@ -21,6 +21,8 @@
   let dialog; let confirmation = $state(null); let busy = $state(false); let actionError = $state('');
   let orderAction = $state('BUY'); let orderSymbol = $state('QQQ'); let orderQty = $state(1);
   let orderType = $state('limit'); let limitPrice = $state(''); let reason = $state('Controlled paper test from dashboard');
+  let orderPreview = $state(null); let previewBusy = $state(false); let previewError = $state('');
+  const orderSignature = $derived(JSON.stringify({ symbol: orderSymbol, action: orderAction, qty: Number(orderQty), orderType, limitPrice, reason }));
   let pendingOrder = $state(null); let selectedTrade = $state(null);
   let backtestConfig = $state(null); let backtestForm = $state({}); let backtestResult = $state(null);
   let backtestError = $state(''); let backtestRunning = $state(false); let backtestChecks = $state(false);
@@ -150,8 +152,20 @@
   }
   function confirm(action, payload = {}) {
     actionError = ''; confirmation = { action, ...payload };
-    if (action === 'order') { orderSymbol = data?.symbols?.[0] ?? 'QQQ'; orderAction = 'BUY'; orderQty = 1; orderType = 'limit'; limitPrice = ''; }
+    if (action === 'order') { orderSymbol = data?.symbols?.[0] ?? 'QQQ'; orderAction = 'BUY'; orderQty = 1; orderType = 'limit'; limitPrice = ''; orderPreview = null; previewError = ''; }
     dialog.showModal();
+  }
+  async function previewPaperOrder() {
+    if (previewBusy) return;
+    previewBusy = true; previewError = ''; orderPreview = null;
+    const signature = orderSignature;
+    try {
+      const body = { symbol: orderSymbol, action: orderAction, qty: Number(orderQty), orderType,
+        ...(orderType === 'limit' ? { limitPrice } : {}), reason };
+      const { result } = await api('/orders/preview', body);
+      orderPreview = { ...result, signature };
+    } catch (e) { previewError = e.message; }
+    finally { previewBusy = false; }
   }
   function reviewChatOrder(draft) {
     if (data?.mode !== 'paper') throw new Error('Paper account must be active to review this draft.');
@@ -492,10 +506,17 @@
         {#if orderType === 'limit'}<div class="order-field col-span-2"><div class="field-title"><label for="order-limit">Limit price (USD)</label><HelpTip text={help.limitPrice}/></div><input id="order-limit" type="text" inputmode="decimal" placeholder="Enter your chosen limit" required bind:value={limitPrice}/></div>{/if}
         <div class="order-field col-span-2"><div class="field-title"><label for="order-reason">Reason</label><HelpTip text={help.orderReason}/></div><input id="order-reason" required maxlength="1000" bind:value={reason}/></div>
       </div><div class="order-note"><Icon name="info" size={18}/><span>{orderType === 'market' ? 'Market orders have no guaranteed execution price.' : 'A limit order may remain open or only partially fill.'} Maximum order value: {money(data.risk.MAX_ORDER_VALUE)}.</span></div>
+      {#if previewError}<p class="negative mt-3" role="alert">{previewError}</p>{/if}
+      {#if orderPreview && orderPreview.signature === orderSignature}
+        <div class="order-preview"><div class="order-preview-heading"><strong class:positive={orderPreview.risk.approved} class:negative={!orderPreview.risk.approved}>{orderPreview.risk.approved ? 'Current checks pass' : 'Current checks block this order'}</strong><span>Estimated value {money(orderPreview.risk.estimatedValue)}</span></div>
+          <p>Checked {time(orderPreview.checkedAt)} CT at market price {money(orderPreview.market.price)}. This is a preview; submission checks again.</p>
+          <div class="order-preview-checks">{#each orderPreview.risk.checks as check}<div class:failed={!check.passed}><span>{check.passed ? '✓' : '×'}</span>{human(check.name)}{#if check.detail}<small>{check.detail}</small>{/if}</div>{/each}</div>
+        </div>
+      {:else if orderPreview}<p class="caption mt-3">Order details changed. Run the risk preview again.</p>{/if}
     {:else if confirmation.action === 'retry'}<pre>{JSON.stringify(pendingOrder?.body, null, 2)}</pre>
     {:else if confirmation.action === 'environment'}<div class="order-review"><span>Active account</span><strong>{human(data?.mode)} → {human(confirmation.mode)}</strong></div>
     {:else if confirmation.symbol}<div class="order-review"><span>{confirmation.symbol}</span><strong>{confirmation.qty ? `${number(confirmation.qty)} shares` : 'Working order'}</strong></div>{/if}
     {#if actionError}<div class="banner error mt-4" role="alert"><p>{actionError}</p></div>{/if}
-    <div class="modal-actions"><button type="button" class="button secondary" disabled={busy} onclick={() => dialog.close()}>Go back</button><button type="submit" class="button" class:danger={confirmation.action === 'kill'} class:primary={confirmation.action !== 'kill'} disabled={busy || (confirmation.action === 'order' && !canOrder)}>{busy ? 'Processing…' : ['order','close'].includes(confirmation.action) ? 'Submit paper order' : confirmation.action === 'retry' ? 'Retry same signal ID' : confirmation.action === 'environment' ? 'Switch active account' : 'Confirm'}</button></div>
+    <div class="modal-actions"><button type="button" class="button secondary" disabled={busy} onclick={() => dialog.close()}>Go back</button>{#if confirmation.action === 'order'}<button type="button" class="button secondary" disabled={busy || previewBusy} onclick={previewPaperOrder} title="Read the current risk checks without placing an order">{previewBusy ? 'Checking…' : 'Preview risk'}</button>{/if}<button type="submit" class="button" class:danger={confirmation.action === 'kill'} class:primary={confirmation.action !== 'kill'} disabled={busy || previewBusy || (confirmation.action === 'order' && !canOrder)}>{busy ? 'Processing…' : ['order','close'].includes(confirmation.action) ? 'Submit paper order' : confirmation.action === 'retry' ? 'Retry same signal ID' : confirmation.action === 'environment' ? 'Switch active account' : 'Confirm'}</button></div>
   </form>{/if}
 </dialog>

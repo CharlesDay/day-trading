@@ -77,6 +77,17 @@ test('chat status and read-only chat endpoint do not submit broker orders', asyn
   assert.equal(f.broker.submissions, 0);
 });
 
+test('paper order preview endpoint returns risk checks without broker submission', async t => {
+  const f = await api(t);
+  const response = await fetch(`${f.url}/api/orders/preview`, { method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Local-Action': 'confirm' },
+    body: JSON.stringify({ symbol: 'QQQ', action: 'BUY', qty: 1, orderType: 'limit', limitPrice: '500.00' }),
+  });
+  assert.equal(response.status, 200);
+  const body = await response.json(); assert.equal(body.result.risk.approved, true);
+  assert.equal(f.broker.submissions, 0); assert.equal(f.store.signals.size, 0);
+});
+
 test('ChatGPT callback accepts the cross-site redirect only with a valid server-side state', async t => {
   let callback = 0;
   const f = await api(t, { chatgptAuth: {

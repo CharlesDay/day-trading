@@ -2,6 +2,7 @@ import { assertBroker, terminalStatuses } from '../broker/contract.js';
 import { ControlledStrategy, validateSignal } from '../strategy/controlled.js';
 import { decide, evaluateRisk } from './risk.js';
 import { tradingDayStart } from '../time.js';
+import { randomUUID } from 'node:crypto';
 export class Engine {
   #tail = Promise.resolve();
   constructor({ broker, store, config, logger = console }) {
@@ -70,6 +71,27 @@ export class Engine {
       const [market, portfolio] = await Promise.all([this.broker.latest(input.symbol), this.broker.positions()]);
       const signal = this.strategy.evaluate({ market, portfolio }, input);
       return this.process(signal, market);
+    });
+  }
+  async previewPaperOrder(input) {
+    if (this.config.mode !== 'paper') throw new Error('Paper order preview is unavailable in live mode');
+    return this.run(async () => {
+      const draft = { ...input, id: randomUUID(), strategyId: 'controlled-test', strategyVersion: '1.0.0',
+        timestamp: new Date().toISOString(), reason: input.reason ?? 'Paper order risk preview' };
+      validateSignal(draft);
+      const [market, positions, account, openOrders, clock] = await Promise.all([
+        this.broker.latest(draft.symbol), this.broker.positions(), this.broker.account(), this.broker.orders(), this.broker.clock()]);
+      if (market.symbol !== draft.symbol) throw new Error('Broker quote does not match the preview ticker');
+      const signal = this.strategy.evaluate({ market, portfolio: positions }, draft);
+      const decision = decide(signal, positions, market);
+      if (decision.action !== 'order') throw new Error('Preview requires an order action');
+      const risk = evaluateRisk({ signal, order: decision.order, market, account, positions, openOrders, clock,
+        state: await this.store.state(), tradesToday: await this.store.countToday(),
+        unresolved: await this.store.unresolved(), config: this.config });
+      return { checkedAt: new Date().toISOString(), symbol: draft.symbol, action: draft.action,
+        quantity: decision.order.qty, orderType: draft.orderType, limitPrice: draft.limitPrice ?? null,
+        market: { price: market.price, timestamp: market.timestamp }, risk,
+        note: 'Preview only. Quotes, positions, and limits can change. Submission repeats the full broker reconciliation and risk checks.' };
     });
   }
   async process(signal, market) {

@@ -7,6 +7,20 @@ test('controlled strategy creates normalized signals without broker access', () 
   const s = new ControlledStrategy().evaluate({ market: { symbol: 'QQQ', timestamp: new Date().toISOString() }, portfolio: [] }, signal());
   assert.equal(s.strategyId, 'controlled-test'); assert.equal(s.action, 'BUY'); assert.equal(s.confidence, null);
 });
+test('paper risk preview reads current checks without persisting or submitting an order', async () => {
+  const f = fixture();
+  const input = { symbol: 'QQQ', action: 'BUY', qty: 1, orderType: 'limit', limitPrice: '500.00', reason: 'Review only' };
+  const preview = await f.engine.previewPaperOrder(input);
+  assert.equal(preview.risk.approved, true);
+  assert.equal(preview.risk.estimatedValue, '500');
+  assert.equal(f.broker.submissions, 0);
+  assert.equal(f.store.signals.size, 0); assert.equal(f.store.orders.size, 0); assert.equal(f.store.events.length, 0);
+  f.broker.isOpen = false;
+  const closed = await f.engine.previewPaperOrder(input);
+  assert.equal(closed.risk.approved, false);
+  assert.equal(closed.risk.checks.find(check => check.name === 'market_hours').passed, false);
+  assert.equal(f.broker.submissions, 0);
+});
 test('signal -> decision -> risk -> committed intent -> broker order', async () => {
   const f = fixture(); const result = await f.engine.controlled(signal());
   assert.equal(result.status, 'accepted'); assert.equal(f.broker.submissions, 1);

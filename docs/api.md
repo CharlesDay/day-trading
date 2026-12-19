@@ -41,6 +41,7 @@ Local collection endpoints accept `limit` (1–500, default 100) and `offset` (d
 | `/test/signals` | Controlled paper-only signal input below |
 | `/positions/close` | Same signal input with action forced to `CLOSE_POSITION`; requires ID and symbol |
 | `/orders/cancel` | `{"orderId":"broker UUID"}`; explicit cancel followed by reconciliation |
+| `/orders/preview` | Paper order fields such as `{"symbol":"QQQ","action":"BUY","qty":1,"orderType":"limit","limitPrice":"500.00"}`; current risk checks, without saving a signal or submitting an order |
 | `/reconcile` | `{}`; refresh orders, fill activities and portfolio snapshots |
 | `/strategy/backtest` | `{"values":{...},"checks":false}`; validate, replay, and save the completed test in PostgreSQL |
 | `/news/assessments/:uuid/analyze` | `{}`; optional on-demand AI research of saved headlines, requiring `OPENAI_API_KEY` in `.env`; never submits orders |

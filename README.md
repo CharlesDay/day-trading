@@ -59,6 +59,8 @@ For API billing, add `OPENAI_API_KEY` to the ignored `.env` file and restart wit
 
 The assistant can also read up to five recent saved backtest summaries, including simulated returns and parameter-search training versus later-period results. It never treats backtests as actual account profits.
 
+The paper order review form has **Preview risk**. It reads current quote, account, positions, open orders, market clock, and local controls, then displays each existing hard risk check. It does not write a signal or submit an order. The preview can become stale; clicking **Submit paper order** reconciles and checks everything again.
+
 ## What is implemented
 
 - Fixed paper/live environment selection, separate credentials, strict configuration and test isolation.
