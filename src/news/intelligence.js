@@ -6,6 +6,8 @@ const LOOKBACK_MS = 48 * 60 * 60 * 1000;
 const PRICE_MAX_AGE_MS = 20 * 60 * 1000;
 const AUTO_INTERVAL_MS = 2 * 60 * 60 * 1000;
 const OUTCOME_INTERVAL_MS = 60 * 60 * 1000;
+const NEWS_EVENT_INTERVAL_MS = 60 * 1000;
+const NEWS_EVENT_DEBOUNCE_MS = 15 * 1000;
 const positiveWords = /\b(?:beats? (?:earnings|estimates|expectations)|raises? (?:guidance|outlook|forecast)|upgrades?|record (?:revenue|profit|sales)|approval|wins? contract|strong demand)\b/i;
 const negativeWords = /\b(?:misses? (?:earnings|estimates|expectations)|cuts? (?:guidance|outlook|forecast)|downgrades?|recall|investigation|lawsuit|weak demand|loss widens|revenue falls)\b/i;
 
@@ -90,12 +92,19 @@ export function outcomeFor(record, bars, now) {
 export function createNewsIntelligence({ broker, news, store, engine, config, acceptance = null, now = () => Date.now(), logger = console }) {
   let scanTimer;
   let outcomeTimer;
+  let newsEventTimer;
+  let newsEventDebounce;
+  let unsubscribeNews;
   let scanning = false;
   let settling = false;
+  let processingNewsEvents = false;
   let lastScanAt = null;
   let lastError = null;
+  let lastNewsEventAt = null;
+  let lastNewsEventError = null;
   const service = {
     status() { return { observing: Boolean(scanTimer), symbols: config.symbols, lastScanAt, lastError,
+      eventDriven: Boolean(unsubscribeNews), lastNewsEventAt, lastNewsEventError,
       execution: config.mode === 'paper' && config.newsPaperExecutionEnabled ? 'gated' : 'disabled',
       note: 'A reviewed proposal needs separate paper acceptance, an enabled paper execution setting, and an explicit submit action.' }; },
     async list({ symbol = '', limit = 30 } = {}) {
@@ -104,7 +113,7 @@ export function createNewsIntelligence({ broker, news, store, engine, config, ac
       return engine.run(async () => (await store.query(`SELECT * FROM news_assessments
         WHERE mode=$1 AND ($2::text='' OR symbol=$2) ORDER BY assessed_at DESC LIMIT $3`, [store.mode, symbol, limit])).rows);
     },
-    async assess(inputSymbol, source = 'manual') {
+    async assess(inputSymbol, source = 'manual', eventArticleIds = []) {
       const symbol = String(inputSymbol ?? '').trim().toUpperCase();
       if (!SYMBOL.test(symbol)) throw new Error('Enter a valid stock or ETF ticker');
       if (!config.key) throw new Error('Connect an Alpaca account to assess news and trend');
@@ -129,34 +138,43 @@ export function createNewsIntelligence({ broker, news, store, engine, config, ac
         }
       }
       return engine.run(async () => {
-        if (source === 'automatic') {
-          const prior = (await store.query(`SELECT assessed_at FROM news_assessments WHERE mode=$1 AND symbol=$2
-            ORDER BY assessed_at DESC LIMIT 1`, [store.mode, symbol])).rows[0];
-          if (prior && at - Date.parse(prior.assessed_at) < AUTO_INTERVAL_MS) return null;
-        }
-        let proposal = null;
-        if (config.mode === 'paper' && observed.proposalEligible && portfolioClear) {
-          const active = (await store.query(`SELECT symbol FROM news_assessments WHERE mode='paper'
-            AND proposal IS NOT NULL AND review_status <> 'rejected' AND (proposal->>'expiresAt')::timestamptz > $1`,
-          [new Date(at).toISOString()])).rows;
-          const cap = Math.min(1000, config.risk.MAX_ORDER_VALUE, config.risk.MAX_POSITION_VALUE);
-          const qty = Math.floor(cap / observed.price);
-          if (active.length < 2 && !active.some(row => row.symbol === symbol) && qty >= 1) {
-            proposal = { side: 'buy', qty, estimatedValue: round(qty * observed.price),
-              expiresAt: new Date(at + 30 * 60000).toISOString(), status: 'review_only',
-              note: 'Paper proposal only. Approval does not create a signal or place an order.' };
+        const persist = async () => {
+          if (source === 'automatic') {
+            const prior = (await store.query(`SELECT assessed_at FROM news_assessments WHERE mode=$1 AND symbol=$2
+              ORDER BY assessed_at DESC LIMIT 1`, [store.mode, symbol])).rows[0];
+            if (prior && at - Date.parse(prior.assessed_at) < AUTO_INTERVAL_MS) return null;
           }
-          else observed.assessment.proposalGate = qty < 1 ? 'Price exceeds the separate proposal cap'
-            : 'Two active proposals or another proposal for this ticker already exist';
-        }
-        const id = randomUUID();
-        const row = (await store.query(`INSERT INTO news_assessments
-          (id,mode,symbol,version,assessed_at,price,evidence,assessment,proposal)
-          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
-        [id, store.mode, symbol, observed.version, observed.assessedAt, observed.price,
-          observed.evidence, observed.assessment, proposal])).rows[0];
-        await store.event('news_assessment', { id, symbol, source, verdict: observed.assessment.verdict, proposal: Boolean(proposal) });
-        return row;
+          let proposal = null;
+          if (config.mode === 'paper' && observed.proposalEligible && portfolioClear) {
+            const active = (await store.query(`SELECT symbol FROM news_assessments WHERE mode='paper'
+              AND proposal IS NOT NULL AND review_status <> 'rejected' AND (proposal->>'expiresAt')::timestamptz > $1`,
+            [new Date(at).toISOString()])).rows;
+            const cap = Math.min(1000, config.risk.MAX_ORDER_VALUE, config.risk.MAX_POSITION_VALUE);
+            const qty = Math.floor(cap / observed.price);
+            if (active.length < 2 && !active.some(row => row.symbol === symbol) && qty >= 1) {
+              proposal = { side: 'buy', qty, estimatedValue: round(qty * observed.price),
+                expiresAt: new Date(at + 30 * 60000).toISOString(), status: 'review_only',
+                note: 'Paper proposal only. Approval does not create a signal or place an order.' };
+            }
+            else observed.assessment.proposalGate = qty < 1 ? 'Price exceeds the separate proposal cap'
+              : 'Two active proposals or another proposal for this ticker already exist';
+          }
+          const id = randomUUID();
+          const row = (await store.query(`INSERT INTO news_assessments
+            (id,mode,symbol,version,assessed_at,price,evidence,assessment,proposal)
+            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
+          [id, store.mode, symbol, observed.version, observed.assessedAt, observed.price,
+            observed.evidence, observed.assessment, proposal])).rows[0];
+          if (eventArticleIds.length) {
+            await store.query(`UPDATE news_observed_articles
+              SET assessed_at=now(),assessment_id=$3,last_error=NULL
+              WHERE mode=$1 AND symbol=$2 AND article_id=ANY($4::text[]) AND assessed_at IS NULL`,
+            [store.mode, symbol, id, eventArticleIds]);
+          }
+          await store.event('news_assessment', { id, symbol, source, verdict: observed.assessment.verdict, proposal: Boolean(proposal) });
+          return row;
+        };
+        return eventArticleIds.length ? store.transaction(persist) : persist();
       });
     },
     async review(id, decision) {
@@ -301,6 +319,62 @@ export function createNewsIntelligence({ broker, news, store, engine, config, ac
         return changed;
       } finally { settling = false; }
     },
+    async observeArticle(article) {
+      const articleAt = Date.parse(article.createdAt);
+      const seenAt = now();
+      if (!article.id || String(article.id).length > 200 || !Number.isFinite(articleAt) ||
+        articleAt > seenAt || articleAt < seenAt - LOOKBACK_MS) return;
+      const symbols = config.symbols.filter(symbol => article.symbols?.includes(symbol));
+      if (!symbols.length) return;
+      await engine.run(async () => {
+        for (const symbol of symbols) {
+          await store.query(`INSERT INTO news_observed_articles(mode,symbol,article_id,article_at)
+            VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`,
+          [store.mode, symbol, String(article.id), new Date(articleAt).toISOString()]);
+        }
+      });
+      if (!newsEventDebounce) {
+        newsEventDebounce = setTimeout(() => {
+          newsEventDebounce = null;
+          service.processNewsEvents().catch(error => {
+            lastNewsEventError = error.message;
+            logger.error({ event: 'news_event_processing_error', message: error.message });
+          });
+        }, NEWS_EVENT_DEBOUNCE_MS);
+        newsEventDebounce.unref?.();
+      }
+    },
+    async processNewsEvents() {
+      if (processingNewsEvents || !config.key) return 0;
+      processingNewsEvents = true;
+      try {
+        const pending = await engine.run(async () => (await store.query(`SELECT symbol,article_id
+          FROM news_observed_articles WHERE mode=$1 AND assessed_at IS NULL AND next_attempt_at <= now()
+          ORDER BY first_seen_at LIMIT 100`, [store.mode])).rows);
+        const groups = new Map();
+        for (const row of pending) {
+          if (!groups.has(row.symbol)) groups.set(row.symbol, []);
+          groups.get(row.symbol).push(row.article_id);
+        }
+        let completed = 0;
+        for (const [symbol, ids] of groups) {
+          try {
+            await service.assess(symbol, 'news_event', ids);
+            lastNewsEventAt = new Date(now()).toISOString();
+            lastNewsEventError = null;
+            completed++;
+          } catch (error) {
+            lastNewsEventError = error.message;
+            logger.error({ event: 'news_event_assessment_error', symbol, message: error.message });
+            await engine.run(async () => store.query(`UPDATE news_observed_articles
+              SET attempts=attempts+1,last_error=$3,next_attempt_at=now()+interval '5 minutes'
+              WHERE mode=$1 AND symbol=$2 AND article_id=ANY($4::text[]) AND assessed_at IS NULL`,
+            [store.mode, symbol, error.message.slice(0, 500), ids]));
+          }
+        }
+        return completed;
+      } finally { processingNewsEvents = false; }
+    },
     start() {
       if (scanTimer || !config.key) return;
       const scan = async () => {
@@ -316,12 +390,24 @@ export function createNewsIntelligence({ broker, news, store, engine, config, ac
         finally { scanning = false; }
       };
       scanTimer = setInterval(scan, AUTO_INTERVAL_MS); scanTimer.unref?.();
+      unsubscribeNews = news.subscribe?.(article => service.observeArticle(article).catch(error => {
+        lastNewsEventError = error.message;
+        throw error;
+      }));
+      newsEventTimer = setInterval(() => service.processNewsEvents().catch(error => {
+        lastNewsEventError = error.message;
+        logger.error({ event: 'news_event_processing_error', message: error.message });
+      }), NEWS_EVENT_INTERVAL_MS); newsEventTimer.unref?.();
       outcomeTimer = setInterval(() => service.settlePending().catch(error => {
         lastError = error.message; logger.error({ event: 'news_settlement_error', message: error.message });
       }), OUTCOME_INTERVAL_MS); outcomeTimer.unref?.();
-      setTimeout(() => { scan(); service.settlePending().catch(() => {}); }, 5000).unref?.();
+      setTimeout(() => { scan(); service.settlePending().catch(() => {}); service.processNewsEvents().catch(() => {}); }, 5000).unref?.();
     },
-    stop() { clearInterval(scanTimer); clearInterval(outcomeTimer); scanTimer = null; outcomeTimer = null; },
+    stop() {
+      clearInterval(scanTimer); clearInterval(outcomeTimer); clearInterval(newsEventTimer); clearTimeout(newsEventDebounce);
+      unsubscribeNews?.();
+      scanTimer = null; outcomeTimer = null; newsEventTimer = null; newsEventDebounce = null; unsubscribeNews = null;
+    },
   };
   return service;
 }

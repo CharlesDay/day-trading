@@ -71,7 +71,9 @@
     <div>
       <div class="eyebrow">OBSERVATION AGENT <span class="dot"></span> {agent?.observing ? 'RUNNING' : 'ON DEMAND'}</div>
       <h2>News + trend assessments</h2>
-      <p class="caption">Checks timestamped Alpaca headlines against completed daily bars. Watches {agent?.symbols?.join(', ') || 'configured symbols'} every 2 hours.</p>
+      <p class="caption">Checks timestamped Alpaca headlines against completed daily bars. Watches {agent?.symbols?.join(', ') || 'configured symbols'} every 2 hours{agent?.eventDriven ? ' and reassesses when a new headline arrives' : ''}.</p>
+      {#if agent?.lastNewsEventAt}<p class="caption">Last headline-triggered assessment: {when(agent.lastNewsEventAt)}.</p>{/if}
+      {#if agent?.lastNewsEventError}<p class="notice error">Headline assessment retrying: {agent.lastNewsEventError}</p>{/if}
       <p class="caption">A 1 day outcome uses the next trading day's close after the assessment. The worker checks hourly and retries each pending assessment at most once every 6 hours. Weekends and market holidays do not count.</p>
     </div>
     <div class="stats">

@@ -39,6 +39,49 @@ test('outcomes wait for completed future trading bars and preserve directional s
   assert.equal(five['5d'].heldUp, true);
 });
 
+test('new streamed headlines create one durable assessment across duplicate delivery and restart', async () => {
+  const queued = new Map();
+  const assessments = [];
+  const now = Date.parse('2026-12-18T15:00:00Z');
+  const store = { mode: 'paper', async event() {}, async transaction(fn) { return fn(); }, async query(sql, values) {
+    if (sql.includes('INSERT INTO news_observed_articles')) {
+      const key = `${values[0]}:${values[1]}:${values[2]}`;
+      if (!queued.has(key)) queued.set(key, { symbol: values[1], article_id: values[2], assessed: false });
+      return { rows: [] };
+    }
+    if (sql.includes('SELECT symbol,article_id')) return { rows: [...queued.values()].filter(row => !row.assessed) };
+    if (sql.includes('INSERT INTO news_assessments')) {
+      const row = { id: values[0], symbol: values[2], assessment: values[7] };
+      assessments.push(row);
+      return { rows: [row] };
+    }
+    if (sql.includes('UPDATE news_observed_articles')) {
+      for (const row of queued.values()) if (values[3].includes(row.article_id)) row.assessed = true;
+      return { rows: [] };
+    }
+    throw new Error(`Unexpected query: ${sql}`);
+  } };
+  const broker = { async latest() { return { price: 160, timestamp: '2026-12-18T14:00:00Z' }; },
+    async bars() { return { bars: history }; }, async submit() { throw new Error('No order may be submitted'); } };
+  const news = { async articles() { return { items: articles }; } };
+  const config = { mode: 'paper', key: 'test', feed: 'iex', symbols: ['SPY'],
+    risk: { MAX_ORDER_VALUE: 1000, MAX_POSITION_VALUE: 2000 } };
+  const makeService = () => createNewsIntelligence({ broker, news, store, engine: { run: fn => fn() }, config, now: () => now });
+  const article = { id: '1', createdAt: '2026-12-18T14:00:00Z', symbols: ['SPY'] };
+  const first = makeService();
+  await first.observeArticle(article);
+  await first.observeArticle(article);
+  assert.equal(queued.size, 1);
+  assert.equal(await first.processNewsEvents(), 1);
+  assert.equal(assessments.length, 1);
+  first.stop();
+  const restarted = makeService();
+  await restarted.observeArticle(article);
+  assert.equal(await restarted.processNewsEvents(), 0);
+  assert.equal(assessments.length, 1);
+  restarted.stop();
+});
+
 test('paper proposal review never calls the broker submit path', async () => {
   let saved;
   const store = { mode: 'paper', async query(sql, values) {

@@ -32,3 +32,19 @@ test('news service validates tickers, normalizes articles, and caches provider r
   assert.ok(Math.abs(watched.items[0].percentChange - 10) < 1e-9);
   assert.match(calls.at(-1), /feed=iex/);
 });
+
+test('news subscribers receive each streamed article once and can unsubscribe', async () => {
+  const service = createNewsService({ broker: { config: {} } });
+  const seen = [];
+  const unsubscribe = service.subscribe(article => seen.push(article.id));
+  const article = { T: 'n', id: 42, headline: 'Company raises guidance',
+    created_at: '2026-12-18T15:00:00Z', symbols: ['SPY'] };
+  service.ingest(article);
+  service.ingest(article);
+  await Promise.resolve();
+  assert.deepEqual(seen, ['42']);
+  unsubscribe();
+  service.ingest({ ...article, id: 43 });
+  await Promise.resolve();
+  assert.deepEqual(seen, ['42']);
+});

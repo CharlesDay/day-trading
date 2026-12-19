@@ -21,6 +21,7 @@ export function normalizeArticle(article) {
 export function createNewsService({ broker, now = () => Date.now(), logger = console }) {
   const cache = new Map();
   const live = new Map();
+  const subscribers = new Set();
   let stream = null;
   async function cached(key, load) {
     const prior = cache.get(key);
@@ -34,9 +35,18 @@ export function createNewsService({ broker, now = () => Date.now(), logger = con
   const service = {
     ingest(article) {
       const item = normalizeArticle(article);
-      if (!item.headline || !Number.isFinite(Date.parse(item.createdAt))) return;
+      if (article.id == null || !item.headline || !Number.isFinite(Date.parse(item.createdAt))) return;
+      const unseen = !live.has(item.id);
       live.set(item.id, item);
       while (live.size > 200) live.delete(live.keys().next().value);
+      if (unseen) for (const subscriber of subscribers) {
+        Promise.resolve().then(() => subscriber(item)).catch(error =>
+          logger.error({ event: 'news_subscriber_error', message: error.message }));
+      }
+    },
+    subscribe(subscriber) {
+      subscribers.add(subscriber);
+      return () => subscribers.delete(subscriber);
     },
     start() {
       if (stream || !broker.config?.key || !broker.config?.secret) return;
