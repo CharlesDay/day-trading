@@ -24,6 +24,9 @@ All mutations require `Content-Type: application/json`, `X-Local-Action: confirm
 | `/strategy/runner/sweep/config` | Fixed 49-combination intraday search grid and default dates/costs |
 | `/strategy/runner/sweeps?limit=20` | Saved runner parameter-search summaries |
 | `/strategy/runner/sweeps/:uuid` | One saved train/holdout report and leading holdout trade ledger |
+| `/strategy/runner/walk-forward/config` | Current runner snapshot and defaults for three-fold chronological validation |
+| `/strategy/runner/walk-forwards?limit=20` | Saved walk-forward summaries |
+| `/strategy/runner/walk-forwards/:uuid` | One saved report with all folds and selected holdout trades |
 | `/performance` | Account equity change since previous close, not strategy attribution |
 | `/clock` | Broker market clock, next open/close |
 | `/calendar?start=2026-12-01&end=2026-12-31` | Trading sessions, holidays and early-close times from Alpaca |
@@ -33,6 +36,7 @@ All mutations require `Content-Type: application/json`, `X-Local-Action: confirm
 | `/paper/readiness` | Read-only runner and news paper execution prerequisites, blockers, and next actions |
 | `/paper/acceptance/preflight` | Reconcile and check the paper account, market clock, QQQ quote and one-share budget without submitting an order |
 | `/operations/alerts` | Read-only operational alerts for stale reconciliation, unresolved/aged orders, streams, runner bars/errors and position mismatch |
+| `/operations/incidents?limit=30` | Persistent operational incidents with first/last seen, observation count and automatic resolution time |
 | `/assistant/status` | Whether read-only AI chat is configured and its available capabilities |
 | `/broker/orders?status=all` | Broker history page (max 500); `status=open/closed/all`, optional `until` |
 | `/audit/decisions`, `/audit/risk` | Saved decisions and risk checks/context |
@@ -55,6 +59,7 @@ Local collection endpoints accept `limit` (1–500, default 100) and `offset` (d
 | `/strategy/backtest` | `{"values":{...},"checks":false}`; validate, replay, and save the completed test in PostgreSQL |
 | `/strategy/runner/replay` | `{ "from": "YYYY-MM-DD", "to": "YYYY-MM-DD", "startingCash": 10000, "slippageBps": 5, "feePerOrder": 0 }`; historical research using saved runner settings; no orders |
 | `/strategy/runner/sweep` | Same date and cost fields as runner replay; search the fixed 49-pair grid with an earlier training period and later holdout; no orders or runner-setting changes |
+| `/strategy/runner/walk-forward` | Same date and cost fields; three expanding training windows and disjoint later holdouts; no orders or runner-setting changes |
 | `/paper/acceptance/record` | `{ "buySignalId": "uuid", "closeSignalId": "uuid" }`; verify both paper broker fills and a flat QQQ position |
 | `/news/assessments/:uuid/analyze` | `{}`; optional on-demand AI research of saved headlines, requiring `OPENAI_API_KEY` in `.env`; never submits orders |
 | `/assistant/chat` | `{ "messages": [{ "role": "user", "content": "What is the latest SPY news?" }] }`; AI chat response with `answer`, `sources`, and optional navigation or paper order draft `actions`; drafts never submit orders; requires the API key or an authorized ChatGPT connection |

@@ -57,7 +57,11 @@ The **Strategy runner** page includes a historical replay of the runner's curren
 
 The same page now has **Runner parameter search**. It compares 49 bounded short/long average pairs on earlier sessions, ranks only combinations with at least three completed training trades, and displays later-session results for the ten training leaders alongside the current saved settings. It saves the dataset hash, grid, split and results. This is a research comparison; it never changes runner settings or submits orders.
 
+**Runner walk-forward validation** repeats that 49-setting search across three expanding training windows. Each winner is tested on its own later, nonoverlapping holdout and compared with the unchanged saved runner settings. It stores every fold, the dataset hash and selected holdout trades. Pooled modeled P&L sums separate holdouts, not a continuous account balance; rerunning with changes after seeing results can still overfit. No runner settings or orders change.
+
 **Overview → Operations attention** summarizes stale reconciliation, unresolved intents, aged working orders, disconnected streams during market hours, delayed runner bars, recent runner errors and runner position discrepancies. It links to the relevant dashboard section and never cancels or submits an order.
+
+The engine now records operational incidents every 30 seconds even when the browser is closed. The Overview panel shows when each issue first appeared, how often it was observed and when it cleared. This history is local to the active paper/live mode and does not send external notifications.
 
 For step-by-step operations, partial fills, cancellations, shutdown, and recovery, see [the runbook](docs/operations.md). Full endpoint details and examples are in [the API guide](docs/api.md), with a basic discovery schema at `/openapi.json`.
 

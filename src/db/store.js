@@ -74,6 +74,28 @@ export class Store {
   async backtest(id) {
     return (await this.query('SELECT * FROM backtest_runs WHERE id=$1', [id])).rows[0];
   }
+  async recordOperationAlerts(alerts, checkedAt) {
+    const codes = alerts.map(alert => alert.id);
+    await this.transaction(async () => {
+      for (const alert of alerts) {
+        await this.query(`INSERT INTO operation_incidents
+          (mode,code,severity,title,detail,section,first_seen_at,last_seen_at)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$7)
+          ON CONFLICT (mode,code) WHERE resolved_at IS NULL DO UPDATE SET
+            severity=EXCLUDED.severity,title=EXCLUDED.title,detail=EXCLUDED.detail,
+            section=EXCLUDED.section,last_seen_at=EXCLUDED.last_seen_at,
+            observations=operation_incidents.observations+1`,
+        [this.mode, alert.id, alert.severity, alert.title, alert.detail, alert.section, checkedAt]);
+      }
+      await this.query(`UPDATE operation_incidents SET resolved_at=$2,last_seen_at=$2
+        WHERE mode=$1 AND resolved_at IS NULL AND NOT (code=ANY($3::text[]))`, [this.mode, checkedAt, codes]);
+    });
+  }
+  async operationIncidents(limit = 30) {
+    return (await this.query(`SELECT id,code,severity,title,detail,section,first_seen_at,last_seen_at,
+      resolved_at,observations FROM operation_incidents WHERE mode=$1
+      ORDER BY first_seen_at DESC,id DESC LIMIT $2`, [this.mode, limit])).rows;
+  }
   async list(name, limit = 100, offset = 0) {
     const direct = new Set(['signals', 'orders', 'fills', 'snapshots', 'market_data', 'events', 'sessions']);
     const linked = new Set(['decisions', 'risk_evaluations', 'order_events']);

@@ -4,13 +4,15 @@ import { terminalStatuses } from '../broker/contract.js';
 const action = (id, severity, title, detail, section) => ({ id, severity, title, detail, section });
 
 export function buildOperationalAlerts({ mode, reconciled, lastReconciledAt, reconcileIntervalMs,
-  streams, clock, runner, unresolved = [], orders = [], positions = [], ownedQuantity = null, now = Date.now() }) {
+  streams, clock, clockExpected = false, runner, unresolved = [], orders = [], positions = [], ownedQuantity = null, now = Date.now() }) {
   const alerts = [];
   const age = now - Date.parse(lastReconciledAt);
   const current = Boolean(reconciled && Number.isFinite(age) && age >= 0 &&
     age < Math.max(60000, reconcileIntervalMs * 3));
   if (!current) alerts.push(action('broker_stale', 'critical', 'Broker reconciliation is stale',
     'Account, orders and positions may be out of date. Check the engine connection before trading.', 'risk'));
+  if (clockExpected && !clock) alerts.push(action('clock_unavailable', 'warning', 'Broker market clock is unavailable',
+    'Market-hours status cannot be confirmed. Check the Alpaca connection before trading.', 'risk'));
   if (unresolved.length) alerts.push(action('unknown_orders', 'critical', `${unresolved.length} unresolved order intent${unresolved.length === 1 ? '' : 's'}`,
     'A submission may have reached Alpaca. Inspect its client ID, broker orders and fills before any new signal.', 'orders'));
 

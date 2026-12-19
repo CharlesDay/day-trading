@@ -144,6 +144,30 @@ test('runner parameter search saves the separate train/holdout report without or
   assert.equal((await fetch(`${f.url}/api/strategy/runner/sweeps/${saved.id}`)).status, 200);
   assert.equal(f.broker.submissions, 0);
 });
+test('walk-forward endpoint saves three-fold research without brokerage submission', async t => {
+  const runner = { row: async () => ({ version: 5, values: { symbol: 'SPY', shortWindow: 6, longWindow: 18 } }) };
+  const runnerWalkForward = { config: row => ({ runnerVersion: row.version }),
+    run: async (body, row) => ({ dataset: { symbol: row.values.symbol, sha256: 'hash' },
+      parameters: { ...body, runner: row.values, runnerVersion: row.version },
+      result: { sessions: 20, folds: [{ number: 1 }, { number: 2 }, { number: 3 }],
+        summary: { foldsWithLeader: 3 }, trades: [{ pnl: 1 }] } }) };
+  const f = await api(t, { runner, runnerWalkForward });
+  let saved;
+  f.store.saveBacktest = async run => { saved = { id: '00000000-0000-4000-8000-000000000044',
+    strategy_id: run.strategyId, strategy_version: run.strategyVersion,
+    dataset: run.dataset, parameters: run.parameters, result: run.result, checks_requested: false }; return saved; };
+  f.store.backtests = async () => [{ ...saved, result: { ...saved.result, trades: undefined } }];
+  f.store.backtest = async () => saved;
+  assert.equal((await fetch(`${f.url}/api/strategy/runner/walk-forward/config`)).status, 200);
+  const response = await fetch(`${f.url}/api/strategy/runner/walk-forward`, { method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Local-Action': 'confirm' },
+    body: JSON.stringify({ from: '2026-12-01', to: '2026-12-29' }) });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).result.result.folds.length, 3);
+  assert.equal((await fetch(`${f.url}/api/strategy/runner/walk-forwards`)).status, 200);
+  assert.equal((await fetch(`${f.url}/api/strategy/runner/walk-forwards/${saved.id}`)).status, 200);
+  assert.equal(f.broker.submissions, 0);
+});
 
 test('operations alert endpoint reads current state and never submits an order', async t => {
   const f = await api(t);
@@ -152,6 +176,16 @@ test('operations alert endpoint reads current state and never submits an order',
   assert.equal(response.status, 200);
   const body = await response.json();
   assert.equal(body.operations.status, 'clear');
+  assert.equal(f.broker.submissions, 0);
+});
+test('incident history endpoint is read only and bounded', async t => {
+  const operationsMonitor = { snapshot: async () => ({ status: 'clear', alerts: [] }),
+    history: async limit => [{ code: 'broker_stale', observations: limit, resolved_at: null }] };
+  const f = await api(t, { operationsMonitor });
+  const response = await fetch(`${f.url}/api/operations/incidents?limit=20`);
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).incidents[0].observations, 20);
+  assert.equal((await fetch(`${f.url}/api/operations/incidents?limit=101`)).status, 400);
   assert.equal(f.broker.submissions, 0);
 });
 

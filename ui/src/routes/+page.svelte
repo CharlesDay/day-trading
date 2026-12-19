@@ -9,6 +9,7 @@
   import ParameterRunner from '../lib/ParameterRunner.svelte';
   import RunnerReplay from '../lib/RunnerReplay.svelte';
   import RunnerSweep from '../lib/RunnerSweep.svelte';
+  import RunnerWalkForward from '../lib/RunnerWalkForward.svelte';
   import ChatBubble from '../lib/ChatBubble.svelte';
   import AllocationPanel from '../lib/AllocationPanel.svelte';
   import PaperReadiness from '../lib/PaperReadiness.svelte';
@@ -310,6 +311,7 @@
           <ParameterRunner/>
           <RunnerReplay/>
           <RunnerSweep/>
+          <RunnerWalkForward/>
         {:else if tab === 'news'}
           <NewsPage/>
         {:else if tab === 'strategy'}

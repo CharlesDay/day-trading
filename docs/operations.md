@@ -56,6 +56,8 @@ A process stops if its dedicated DB connection is lost; the session lock release
 
 The Overview page's **Operations attention** panel reads the current reconciliation state, local order intents, broker-position snapshot, clock, stream subscriptions and runner evaluations every 15 seconds. Critical items include stale reconciliation, unknown submissions, position-ownership discrepancies and a runner position held past its forced-exit time. Warning items include aged working orders, stream disconnections during open hours, stale runner bars and recent evaluation errors. It links to the relevant dashboard section; investigate and use the existing explicit controls for any action. A clear panel is a current diagnostic, not a guarantee that the next order will fill or pass risk checks.
 
+The engine also records alert incidents every 30 seconds without the browser. An incident stays active while the same check keeps failing; it receives a last-seen time and observation count. When the check clears, the engine records a resolution time. A recurrence creates a new row. `GET /operations/incidents` and the Overview history show the most recent records for the active account mode. If the engine or its database is down, it cannot record observations during that outage; check process logs and the gap between timestamps. The monitor never submits, cancels or closes an order and sends no external notification.
+
 | Symptom | Action |
 | --- | --- |
 | `/health` 200, `/ready` 503, `credentials_missing` | Populate paper credentials and recreate the engine container |

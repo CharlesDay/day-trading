@@ -9,13 +9,14 @@ import { Engine } from './engine/index.js';
 import { createStreams } from './market/streams.js';
 import { createServer } from './api/server.js';
 import { ParameterRunner } from './strategy/parameter-runner.js';
+import { createOperationalMonitor } from './operations/monitor.js';
 let config;
 const log = (level, data) => console.log(JSON.stringify({ timestamp: new Date().toISOString(), level, mode: config?.mode ?? 'starting', ...data }));
 const logger = { info: data => log('info', data), error: data => log('error', data) };
 const client = new pg.Client({ connectionString: process.env.DATABASE_URL ?? 'postgres://trading:local_only@localhost:5432/trading', connectionTimeoutMillis: 5000, statement_timeout: 15000 });
-let store; let streams; let server; let timer; let runnerTimer; let stopping = false;
+let store; let streams; let server; let timer; let runnerTimer; let monitorTimer; let stopping = false;
 async function shutdown(signal, exitCode = 0) {
-  if (stopping) return; stopping = true; clearInterval(timer); clearInterval(runnerTimer);
+  if (stopping) return; stopping = true; clearInterval(timer); clearInterval(runnerTimer); clearInterval(monitorTimer);
   logger.info({ event: 'shutdown', signal });
   const deadline = setTimeout(() => process.exit(1), 25000); deadline.unref();
   try {
@@ -49,6 +50,7 @@ try {
   const runner = new ParameterRunner({ engine, store, broker, config, logger });
   client.on('error', () => { engine.reconciled = false; shutdown('database_connection_lost', 1); });
   streams = createStreams({ config, engine, store, logger });
+  const operationsMonitor = createOperationalMonitor({ engine, store, broker, runner, config, streams });
   if (config.key) {
     try { await engine.initialize(); } catch { logger.error({ event: 'startup_reconciliation_failed', ready: false }); }
     streams.start();
@@ -66,9 +68,18 @@ try {
     engine.run(() => runner.tick()).catch(error => logger.error({ event: 'parameter_runner_tick_failed', message: error.message }))
       .finally(() => { runnerBusy = false; });
   }, 10000);
+  let monitorBusy = false;
+  const monitorTick = () => {
+    if (monitorBusy || stopping) return;
+    monitorBusy = true;
+    operationsMonitor.tick().catch(error => logger.error({ event: 'operations_monitor_failed', message: error.message }))
+      .finally(() => { monitorBusy = false; });
+  };
+  monitorTimer = setInterval(monitorTick, 30000);
   server = createServer({ engine, store, broker, liveView: createLiveView(config), paperView: createPaperView(config),
-    onRestart: () => shutdown('environment_switch'), config, streams, runner, logger, autoObserveNews: true });
+    onRestart: () => shutdown('environment_switch'), config, streams, runner, operationsMonitor, logger, autoObserveNews: true });
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(config.port, config.host, resolve); });
+  monitorTick();
   logger.info({ event: 'listening', host: config.host, port: config.port, tradingEnabled: false });
   process.on('SIGTERM', () => shutdown('SIGTERM'));
   process.on('SIGINT', () => shutdown('SIGINT'));

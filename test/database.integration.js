@@ -45,6 +45,24 @@ test('PostgreSQL migrations, executor exclusion, audit persistence and restart r
     const detail = await store.backtest(saved.id);
     assert.equal(detail.result.trades[0].r, 2.5);
   });
+  await t.test('operational incidents persist, resolve and reopen as distinct episodes', async () => {
+    const alert = { id: 'broker_stale', severity: 'critical', title: 'Broker reconciliation is stale',
+      detail: 'Inspect the connection', section: 'risk' };
+    const first = '2026-12-19T15:00:00Z';
+    await store.recordOperationAlerts([alert], first);
+    await store.recordOperationAlerts([alert], '2026-12-19T15:00:30Z');
+    let incidents = await store.operationIncidents();
+    assert.equal(incidents.length, 1);
+    assert.equal(incidents[0].observations, 2);
+    assert.equal(incidents[0].resolved_at, null);
+    await store.recordOperationAlerts([], '2026-12-19T15:01:00Z');
+    incidents = await store.operationIncidents();
+    assert.ok(incidents[0].resolved_at);
+    await store.recordOperationAlerts([alert], '2026-12-19T15:02:00Z');
+    incidents = await store.operationIncidents();
+    assert.equal(incidents.length, 2);
+    assert.equal(incidents.filter(row => row.resolved_at === null).length, 1);
+  });
   await t.test('second executor cannot acquire ownership', async () => {
     other = await connect(); const second = new Store(other, 'paper');
     await store.setState({ enabled: true });

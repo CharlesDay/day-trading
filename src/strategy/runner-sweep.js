@@ -4,8 +4,8 @@ import { loadRunnerMinuteDataset, validateReplayValues } from './runner-replay-s
 
 export const runnerSweepDescriptor = Object.freeze({ id: 'parameter-sma-intraday-search', version: '1.0.1',
   purpose: 'Training-only parameter ranking with a later untouched holdout; research only' });
-const SHORT_WINDOWS = Object.freeze([3, 4, 5, 6, 8, 10, 12]);
-const LONG_WINDOWS = Object.freeze([15, 18, 21, 25, 30, 36, 45]);
+export const SHORT_WINDOWS = Object.freeze([3, 4, 5, 6, 8, 10, 12]);
+export const LONG_WINDOWS = Object.freeze([15, 18, 21, 25, 30, 36, 45]);
 
 function defaults(now) {
   const to = new Date(now - 86400000).toISOString().slice(0, 10);
@@ -27,7 +27,7 @@ function splitSessions(bars) {
   return { training, validation, sessions, lastTrainingDay, firstValidationDay: sessions[trainingCount] };
 }
 
-function snapshot(summary) {
+export function runnerSummarySnapshot(summary) {
   return { completedTrades: summary.completedTrades, wins: summary.wins, losses: summary.losses,
     winRatePct: summary.winRatePct, totalReturnPct: summary.totalReturnPct,
     maxDrawdownPct: summary.maxDrawdownPct, endingEquity: summary.endingEquity,
@@ -41,7 +41,7 @@ export function searchRunnerParameters(bars, savedValues, model) {
   for (const shortWindow of SHORT_WINDOWS) for (const longWindow of LONG_WINDOWS) {
     const settings = { ...values, shortWindow, longWindow };
     const train = simulateRunnerReplay(split.training, settings, model);
-    candidates.push({ shortWindow, longWindow, training: snapshot(train.summary),
+    candidates.push({ shortWindow, longWindow, training: runnerSummarySnapshot(train.summary),
       eligible: train.summary.completedTrades >= 3 });
   }
   candidates.sort((a, b) => Number(b.eligible) - Number(a.eligible) ||
@@ -51,7 +51,7 @@ export function searchRunnerParameters(bars, savedValues, model) {
   const leaders = candidates.filter(candidate => candidate.eligible).slice(0, 10);
   for (const candidate of leaders) {
     const settings = { ...values, shortWindow: candidate.shortWindow, longWindow: candidate.longWindow };
-    candidate.validation = snapshot(simulateRunnerReplay(split.validation, settings, model).summary);
+    candidate.validation = runnerSummarySnapshot(simulateRunnerReplay(split.validation, settings, model).summary);
   }
   const baselineTraining = simulateRunnerReplay(split.training, values, model);
   const baselineValidation = simulateRunnerReplay(split.validation, values, model);
@@ -65,7 +65,7 @@ export function searchRunnerParameters(bars, savedValues, model) {
     grid: { shortWindows: SHORT_WINDOWS, longWindows: LONG_WINDOWS, candidates: candidates.length,
       eligible: candidates.filter(candidate => candidate.eligible).length, minimumTrainingTrades: 3 },
     savedSettings: { shortWindow: values.shortWindow, longWindow: values.longWindow,
-      training: snapshot(baselineTraining.summary), validation: snapshot(baselineValidation.summary) },
+      training: runnerSummarySnapshot(baselineTraining.summary), validation: runnerSummarySnapshot(baselineValidation.summary) },
     candidates, leader: winner ? { shortWindow: winner.shortWindow, longWindow: winner.longWindow,
       training: winner.training, validation: winner.validation } : null,
     trades: winningReplay?.trades ?? [], curve: winningReplay?.curve ?? [],
