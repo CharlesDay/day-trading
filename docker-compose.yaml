@@ -25,10 +25,12 @@ services:
       HOST: 0.0.0.0
       CONTAINER_LOCAL_BIND: "true"
       PORT: "3000"
+      CHATGPT_AUTH_DIR: /app/auth
     ports:
       - "127.0.0.1:${APP_PORT:-3000}:3000"
     volumes:
       - ./data:/app/data:ro
+      - chatgpt-auth:/app/auth
     depends_on:
       postgres:
         condition: service_healthy
@@ -40,3 +42,4 @@ services:
     stop_grace_period: 30s
 volumes:
   postgres-data:
+  chatgpt-auth:

@@ -44,7 +44,10 @@ Local collection endpoints accept `limit` (1–500, default 100) and `offset` (d
 | `/reconcile` | `{}`; refresh orders, fill activities and portfolio snapshots |
 | `/strategy/backtest` | `{"values":{...},"checks":false}`; validate, replay, and save the completed test in PostgreSQL |
 | `/news/assessments/:uuid/analyze` | `{}`; optional on-demand AI research of saved headlines, requiring `OPENAI_API_KEY` in `.env`; never submits orders |
-| `/assistant/chat` | `{ "messages": [{ "role": "user", "content": "What is the latest SPY news?" }] }`; read-only AI chat response with `answer`, `sources`, and optional dashboard navigation `actions`; requires `OPENAI_API_KEY` |
+| `/assistant/chat` | `{ "messages": [{ "role": "user", "content": "What is the latest SPY news?" }] }`; AI chat response with `answer`, `sources`, and optional navigation or paper order draft `actions`; drafts never submit orders; requires the API key or an authorized ChatGPT connection |
+| `/assistant/chatgpt/connect` | `{}` or `{ "clientId": "saved client ID" }`; start local ChatGPT OAuth sign-in, returning an OpenAI authorization URL |
+| `/assistant/provider` | `{ "provider": "api_key" }` or `{ "provider": "chatgpt", "clientId": "saved client ID" }`; choose the chat provider |
+| `/assistant/chatgpt/disconnect` | `{}`; revoke the selected ChatGPT session when possible and clear its locally saved tokens |
 
 Successful backtests are saved automatically. Each record includes the active paper/live environment label, strategy ID and version, all validated parameters, dataset metadata and SHA-256, metrics, comparison runs, optional robustness checks, and the full trade ledger. Invalid or interrupted tests are not saved as completed runs. History is immutable through the API: there are no update or delete routes.
 

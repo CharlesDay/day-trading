@@ -153,6 +153,14 @@
     if (action === 'order') { orderSymbol = data?.symbols?.[0] ?? 'QQQ'; orderAction = 'BUY'; orderQty = 1; orderType = 'limit'; limitPrice = ''; }
     dialog.showModal();
   }
+  function reviewChatOrder(draft) {
+    if (data?.mode !== 'paper') throw new Error('Paper account must be active to review this draft.');
+    if (!data.symbols.includes(draft.symbol)) throw new Error('This symbol is no longer allowed in paper settings.');
+    if (pendingOrder) throw new Error('Review the saved unconfirmed paper request first.');
+    confirm('order');
+    orderSymbol = draft.symbol; orderAction = draft.action; orderQty = draft.qty;
+    orderType = 'limit'; limitPrice = ''; reason = 'AI chat paper draft reviewed in dashboard';
+  }
   const confirmTitles = { start: 'Enable paper entries?', stop: 'Stop new entries?', kill: 'Activate emergency stop?', clear: 'Clear emergency stop?',
     cancel: 'Cancel this paper order?', close: 'Close this paper position?', order: 'Create a controlled paper order', retry: 'Review the saved paper request', environment: 'Switch active account?' };
   const confirmDetails = { start: 'This enables entry signals after reconciliation. It does not start an automated strategy or submit an order.',
@@ -471,7 +479,7 @@
   </div>
 </div>
 
-<ChatBubble onNavigate={navigate}/>
+<ChatBubble onNavigate={navigate} onReviewOrder={reviewChatOrder}/>
 
 <dialog bind:this={dialog} onclose={() => { confirmation = null; actionError = ''; }} oncancel={event => { if (busy) event.preventDefault(); }}>
   {#if confirmation}<form onsubmit={event => { event.preventDefault(); execute(); }}><div class="modal-heading"><span class="badge" class:green={confirmation.action !== 'environment' || confirmation.mode === 'paper'} class:red={confirmation.action === 'environment' && confirmation.mode === 'live'}>{confirmation.action === 'environment' ? `${confirmation.mode.toUpperCase()} ACCOUNT` : 'PAPER ACCOUNT'}</span><button type="button" class="icon-button" aria-label="Close confirmation" disabled={busy} onclick={() => dialog.close()}><Icon name="close"/></button></div><h2>{confirmTitles[confirmation.action]}</h2><p class="modal-description">{confirmDetails[confirmation.action]}</p>
@@ -488,6 +496,6 @@
     {:else if confirmation.action === 'environment'}<div class="order-review"><span>Active account</span><strong>{human(data?.mode)} → {human(confirmation.mode)}</strong></div>
     {:else if confirmation.symbol}<div class="order-review"><span>{confirmation.symbol}</span><strong>{confirmation.qty ? `${number(confirmation.qty)} shares` : 'Working order'}</strong></div>{/if}
     {#if actionError}<div class="banner error mt-4" role="alert"><p>{actionError}</p></div>{/if}
-    <div class="modal-actions"><button type="button" class="button secondary" disabled={busy} onclick={() => dialog.close()}>Go back</button><button type="submit" class="button" class:danger={confirmation.action === 'kill'} class:primary={confirmation.action !== 'kill'} disabled={busy}>{busy ? 'Processing…' : ['order','close'].includes(confirmation.action) ? 'Submit paper order' : confirmation.action === 'retry' ? 'Retry same signal ID' : confirmation.action === 'environment' ? 'Switch active account' : 'Confirm'}</button></div>
+    <div class="modal-actions"><button type="button" class="button secondary" disabled={busy} onclick={() => dialog.close()}>Go back</button><button type="submit" class="button" class:danger={confirmation.action === 'kill'} class:primary={confirmation.action !== 'kill'} disabled={busy || (confirmation.action === 'order' && !canOrder)}>{busy ? 'Processing…' : ['order','close'].includes(confirmation.action) ? 'Submit paper order' : confirmation.action === 'retry' ? 'Retry same signal ID' : confirmation.action === 'environment' ? 'Switch active account' : 'Confirm'}</button></div>
   </form>{/if}
 </dialog>

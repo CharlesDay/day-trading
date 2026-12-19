@@ -77,6 +77,30 @@ test('chat status and read-only chat endpoint do not submit broker orders', asyn
   assert.equal(f.broker.submissions, 0);
 });
 
+test('ChatGPT callback accepts the cross-site redirect only with a valid server-side state', async t => {
+  let callback = 0;
+  const f = await api(t, { chatgptAuth: {
+    complete: async params => { assert.equal(params.get('state'), 'valid-state'); callback++; },
+    begin: async ({ port }) => ({ authorizeUrl: `https://auth.openai.com/api/accounts/authorize?port=${port}` }),
+    selectProvider: async () => ({ provider: 'api_key' }),
+    status: async () => ({ provider: 'api_key', connected: false, accounts: [] }),
+  } });
+  const connect = await fetch(`${f.url}/api/assistant/chatgpt/connect`, { method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Local-Action': 'confirm' }, body: '{}' });
+  assert.equal(connect.status, 200);
+  assert.equal(new URL((await connect.json()).result.authorizeUrl).searchParams.get('port'), String(new URL(f.url).port));
+  const callbackResponse = await new Promise((resolve, reject) => {
+    const req = http.get(`${f.url}/auth/callback?state=valid-state`, { headers: { 'Sec-Fetch-Site': 'cross-site' } }, res => {
+      res.resume(); resolve({ status: res.statusCode, location: res.headers.location });
+    }); req.on('error', reject);
+  });
+  assert.equal(callbackResponse.status, 303); assert.equal(callbackResponse.location, '/?chatgpt=connected');
+  assert.equal(callback, 1);
+  const blocked = await fetch(`${f.url}/api/assistant/chatgpt/connect`, { method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Local-Action': 'confirm', Origin: 'https://evil.example' }, body: '{}' });
+  assert.equal(blocked.status, 403);
+});
+
 test('settings are validated, persisted as pending and stop paper entries', async t => {
   const f = await api(t);
   const headers = { 'Content-Type': 'application/json', 'X-Local-Action': 'confirm' };

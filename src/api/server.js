@@ -15,6 +15,7 @@ import { createNewsService } from '../news/service.js';
 import { createNewsIntelligence } from '../news/intelligence.js';
 import { createPaperAcceptance } from '../acceptance/paper.js';
 import { createSiteAssistant } from '../assistant/chat.js';
+import { createChatGptAuth } from '../assistant/chatgpt-auth.js';
 function fail(message, status = 400) { const e = new Error(message); e.statusCode = status; throw e; }
 function backtestRecord(row) {
   return { id: row.id, mode: row.mode, strategyId: row.strategy_id, strategyVersion: row.strategy_version,
@@ -39,14 +40,15 @@ async function jsonBody(req) {
   try { return JSON.parse(body || '{}'); } catch { fail('Invalid JSON'); }
 }
 export function createServer({ engine, store, broker, liveView = null, paperView = null, onRestart = () => {}, config, streams, logger,
-  backtest = createBacktestService(), equityBacktest = null, equitySweep = null, runner = null, assistant = null, autoObserveNews = false }) {
+  backtest = createBacktestService(), equityBacktest = null, equitySweep = null, runner = null, assistant = null, chatgptAuth = null, autoObserveNews = false }) {
   const equityResearch = equityBacktest ?? createEquityBacktestService({ broker });
   const sweepResearch = equitySweep ?? createEquitySweepService({ broker });
   const news = createNewsService({ broker, logger });
   news.start();
   const acceptance = createPaperAcceptance({ engine, store, broker, config });
   const intelligence = createNewsIntelligence({ broker, news, store, engine, config, acceptance, logger });
-  const siteAssistant = assistant ?? createSiteAssistant({ config, news, intelligence, broker, engine });
+  const auth = chatgptAuth ?? createChatGptAuth();
+  const siteAssistant = assistant ?? createSiteAssistant({ config, news, intelligence, broker, engine, store, auth });
   if (autoObserveNews) intelligence.start();
   const dashboard = createDashboard({ engine, store, broker, config, streams });
   const server = http.createServer(async (req, res) => {
@@ -57,15 +59,21 @@ export function createServer({ engine, store, broker, liveView = null, paperView
     };
     try {
       if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(req.headers.host ?? '')) fail('Local Host header required', 403);
+      const url = new URL(req.url, 'http://localhost');
+      if (req.method === 'GET' && url.pathname === '/auth/callback') {
+        try { await auth.complete(url.searchParams); res.writeHead(303, { Location: '/?chatgpt=connected', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' }); }
+        catch (error) { logger.error({ event: 'chatgpt_auth_failed', message: error.message });
+          res.writeHead(303, { Location: '/?chatgpt=error', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' }); }
+        res.end(); return;
+      }
       const expectedOrigin = `http://${req.headers.host}`;
       if ((req.headers.origin && req.headers.origin !== expectedOrigin) ||
         (req.headers['sec-fetch-site'] && !['none', 'same-origin'].includes(req.headers['sec-fetch-site']))) fail('Cross-origin requests are disabled', 403);
-      const url = new URL(req.url, 'http://localhost');
       const path = url.pathname.startsWith('/api/') ? url.pathname.slice(4) : url.pathname;
       if (!url.pathname.startsWith('/api/') && await serveUi(req, res, path)) return;
       if (req.method === 'GET') {
         if (path === '/health') return reply(200, { status: 'alive' });
-        if (path === '/assistant/status') return reply(200, { assistant: siteAssistant.status() });
+        if (path === '/assistant/status') return reply(200, { assistant: await siteAssistant.status() });
         if (path === '/openapi.json') return reply(200, openapi());
         if (path === '/strategy/backtest/config') return reply(200, { backtest: await backtest.config() });
         if (path === '/strategy/equity/config') return reply(200, { backtest: equityResearch.config() });
@@ -198,11 +206,14 @@ export function createServer({ engine, store, broker, liveView = null, paperView
       if (req.headers['x-local-action'] !== 'confirm') fail('Sensitive operations require X-Local-Action: confirm', 403);
       const body = await jsonBody(req);
       if (!body || Array.isArray(body) || typeof body !== 'object') fail('JSON object required');
-      if (config.mode !== 'paper' && !['/trading/stop', '/trading/kill-switch', '/trading/environment', '/strategy/backtest', '/strategy/equity/backtest', '/strategy/equity/sweep', '/news/assessments', '/assistant/chat'].includes(path) &&
+      if (config.mode !== 'paper' && !['/trading/stop', '/trading/kill-switch', '/trading/environment', '/strategy/backtest', '/strategy/equity/backtest', '/strategy/equity/sweep', '/news/assessments', '/assistant/chat', '/assistant/chatgpt/connect', '/assistant/chatgpt/disconnect', '/assistant/provider'].includes(path) &&
         !/^\/news\/assessments\/[0-9a-f-]{36}\/analyze$/i.test(path)) fail('Live operations unavailable in Phase 1', 403);
       let data;
       if (path === '/paper/acceptance/record') data = await acceptance.record(body);
       else if (path === '/assistant/chat') data = await siteAssistant.chat(body.messages);
+      else if (path === '/assistant/chatgpt/connect') data = await auth.begin({ port: Number(req.headers.host.split(':')[1] ?? 80), clientId: body.clientId ?? null });
+      else if (path === '/assistant/chatgpt/disconnect') data = await auth.disconnect();
+      else if (path === '/assistant/provider') data = await auth.selectProvider(body.provider, body.clientId ?? null);
       else if (path === '/news/assessments') data = assessmentRecord(await intelligence.assess(body.symbol));
       else if (/^\/news\/assessments\/[0-9a-f-]{36}\/analyze$/i.test(path)) {
         data = assessmentRecord(await intelligence.analyze(path.split('/')[3]));
@@ -293,7 +304,7 @@ export function openapi() {
   const reads = ['/settings', '/strategy/runner', '/strategy/backtest/config', '/strategy/backtests', '/strategy/backtests/{id}', '/strategy/equity/config', '/strategy/equity/backtests', '/strategy/equity/backtests/{id}', '/strategy/equity/sweep/config', '/strategy/equity/sweeps', '/strategy/equity/sweeps/{id}', '/news', '/news/movers', '/news/watchlist', '/news/assessments', '/assistant/status', '/paper/acceptance', '/paper/overview', '/live/overview', '/dashboard', '/journal', '/health', '/ready', '/status', '/account', '/positions', '/orders', '/trades', '/signals', '/strategies',
     '/performance', '/risk/status', '/clock', '/calendar', '/market/latest', '/market/bars', '/broker/orders',
     '/audit/decisions', '/audit/risk', '/audit/order-events', '/audit/events', '/audit/snapshots', '/audit/sessions'];
-  const writes = ['/strategy/runner', '/strategy/backtest', '/strategy/equity/backtest', '/strategy/equity/sweep', '/news/assessments', '/news/assessments/{id}/analyze', '/news/assessments/{id}/review', '/news/assessments/{id}/submit', '/news/assessments/{id}/close', '/assistant/chat', '/paper/acceptance/record', '/trading/environment', '/settings', '/trading/start', '/trading/stop', '/trading/kill-switch', '/test/signals', '/positions/close', '/orders/cancel', '/reconcile'];
+  const writes = ['/strategy/runner', '/strategy/backtest', '/strategy/equity/backtest', '/strategy/equity/sweep', '/news/assessments', '/news/assessments/{id}/analyze', '/news/assessments/{id}/review', '/news/assessments/{id}/submit', '/news/assessments/{id}/close', '/assistant/chat', '/assistant/chatgpt/connect', '/assistant/chatgpt/disconnect', '/assistant/provider', '/paper/acceptance/record', '/trading/environment', '/settings', '/trading/start', '/trading/stop', '/trading/kill-switch', '/test/signals', '/positions/close', '/orders/cancel', '/reconcile'];
   return { openapi: '3.1.0', info: { title: 'Local paper trading management API', version: '0.1.0' },
     servers: [{ url: 'http://127.0.0.1:3000' }],
     paths: Object.fromEntries([...reads.map(p => [p, { get: { responses: { 200: { description: 'Operational response including active mode' }, 503: { description: 'Dependency unavailable' } } } }]),

@@ -12,3 +12,4 @@ ui/build/
 /data/*.csv
 /data/*.csv.gz
 /reports/*.json
+/.local/
