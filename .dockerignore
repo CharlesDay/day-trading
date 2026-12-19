@@ -12,3 +12,5 @@ coverage/
 ui/build/
 data/
 reports/
+backups/
+.local/

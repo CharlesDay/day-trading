@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { api } from './api.js';
   import HelpTip from './HelpTip.svelte';
+  import RunnerDataQuality from './RunnerDataQuality.svelte';
   import { money, signedMoney, time } from './format.js';
   let config = $state(null);
   let form = $state(null);
@@ -62,6 +63,7 @@
       <div class="replay-stats"><div><span>Ending equity</span><strong>{money(summary.endingEquity)}</strong></div><div><span>Total return</span><strong class:positive={summary.totalReturnPct > 0} class:negative={summary.totalReturnPct < 0}>{summary.totalReturnPct >= 0 ? '+' : ''}{summary.totalReturnPct}%</strong></div><div><span>Max drawdown</span><strong>{summary.maxDrawdownPct}%</strong></div><div><span>Completed trades</span><strong>{summary.completedTrades}</strong></div><div><span>Wins / losses</span><strong>{summary.wins} / {summary.losses}</strong></div><div><span>Unfilled signals</span><strong>{summary.unfilledSignals}</strong></div></div>
       <p class="caption mt-3">{summary.sessions} sessions · {summary.minuteBars} regular-session minute bars · {summary.signals} entry/exit signals · {summary.overnightCarries} missed intraday exits · {summary.openShares} shares open at end.</p>
       <p class="caption mt-2">Realized modeled P&amp;L: {signedMoney(summary.realizedPnl)} · fees: {money(summary.feesPaid)}. {selected.result.methodology}</p>
+      <RunnerDataQuality quality={selected.dataset.quality}/>
       {#if selected.result.trades}
         <div class="table-wrap mt-4"><table><thead><tr><th>Entry (CT)</th><th>Exit (CT)</th><th>Shares</th><th>Entry</th><th>Exit</th><th>Modeled P&amp;L</th><th>Exit reason</th></tr></thead><tbody>{#each selected.result.trades as trade}<tr><td>{time(trade.entryAt)}</td><td>{time(trade.exitAt)}</td><td>{trade.quantity}</td><td>{money(trade.entryPrice)}</td><td>{money(trade.exitPrice)}</td><td class:positive={trade.pnl > 0} class:negative={trade.pnl < 0}>{signedMoney(trade.pnl)}</td><td>{trade.reason}</td></tr>{/each}</tbody></table></div>
         {#if !selected.result.trades.length}<p class="caption mt-3">No round trips completed in this range.</p>{/if}

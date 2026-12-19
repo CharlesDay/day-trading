@@ -43,7 +43,8 @@ test('replay dates are bounded and minute history follows every Alpaca page', as
   assert.throws(() => validateReplayValues({ from: '2026-12-01', to: '2026-12-19' }, now), /ending before today/);
   assert.throws(() => validateReplayValues({ from: '2026-10-01', to: '2026-12-18' }, now), /5 to 31 days/);
   const input = bars([100, 101]); let calls = 0;
-  const broker = { async bars(symbol, options) {
+  const broker = { async calendar() { return [{ date: '2026-12-18', open: '09:30', close: '16:00' }]; },
+    async bars(symbol, options) {
     assert.equal(symbol, 'SPY'); assert.equal(options.timeframe, '1Min'); assert.equal(options.feed, 'iex');
     assert.equal(options.adjustment, 'raw');
     calls++;
@@ -54,4 +55,6 @@ test('replay dates are bounded and minute history follows every Alpaca page', as
   assert.equal(calls, 2);
   assert.equal(result.dataset.bars, 10);
   assert.match(result.dataset.sha256, /^[0-9a-f]{64}$/);
+  assert.match(result.dataset.calendarSha256, /^[0-9a-f]{64}$/);
+  assert.equal(result.dataset.quality.expectedSessions, 1);
 });

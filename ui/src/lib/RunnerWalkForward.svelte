@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { api } from './api.js';
   import HelpTip from './HelpTip.svelte';
+  import RunnerDataQuality from './RunnerDataQuality.svelte';
   import { money, signedMoney, time } from './format.js';
   let config = $state(null);
   let form = $state(null);
@@ -59,6 +60,7 @@
     <div class="walk-results"><div class="panel-heading"><div><h3>{selected.parameters.runner.symbol} · {selected.dataset.requestedFrom} to {selected.dataset.requestedTo}</h3><p class="caption mt-1">{result.sessions} sessions · three chronological folds · {selected.dataset.feed.toUpperCase()} raw minute bars</p></div><span class="badge green">SAVED</span></div>
       <div class="walk-summary"><div><span>Folds with a leader</span><strong>{result.summary.foldsWithLeader} / 3</strong></div><div><span>Positive leader holdouts</span><strong>{result.summary.leaderPositiveFolds} / {result.summary.foldsWithLeader}</strong></div><div><span>Leader pooled modeled P&amp;L</span><strong class:positive={result.summary.leaderHoldoutNet > 0} class:negative={result.summary.leaderHoldoutNet < 0}>{signedMoney(result.summary.leaderHoldoutNet)}</strong></div><div><span>Saved settings pooled modeled P&amp;L</span><strong class:positive={result.summary.savedHoldoutNet > 0} class:negative={result.summary.savedHoldoutNet < 0}>{signedMoney(result.summary.savedHoldoutNet)}</strong></div></div>
       <p class="caption mt-3">Pooled figures add separate holdout results. They are not a continuous account balance or a forecast.</p>
+      <RunnerDataQuality quality={selected.dataset.quality}/>
       <div class="fold-grid">{#each result.folds as fold}<div class="fold-card"><div class="fold-head"><strong>Fold {fold.number}</strong><span>{fold.holdoutFrom} → {fold.holdoutThrough}</span></div><p>Training: {fold.trainingFrom} → {fold.trainingThrough} · {fold.trainingSessions} sessions · {fold.eligibleCandidates} eligible settings</p>
         {#if fold.leader}<div class="fold-metric"><span>Training leader {fold.leader.shortWindow} / {fold.leader.longWindow}</span><strong>{fold.leader.training.totalReturnPct}% training · {fold.leader.training.completedTrades} trades</strong><strong class:positive={fold.leader.holdout.totalReturnPct > 0} class:negative={fold.leader.holdout.totalReturnPct < 0}>{fold.leader.holdout.totalReturnPct}% holdout · {fold.leader.holdout.completedTrades} trades</strong></div>{:else}<p>No setting qualified in this training window.</p>{/if}
         <div class="fold-metric"><span>Saved runner {fold.savedSettings.shortWindow} / {fold.savedSettings.longWindow}</span><strong class:positive={fold.savedSettings.holdout.totalReturnPct > 0} class:negative={fold.savedSettings.holdout.totalReturnPct < 0}>{fold.savedSettings.holdout.totalReturnPct}% holdout · {fold.savedSettings.holdout.completedTrades} trades</strong></div></div>{/each}</div>

@@ -38,7 +38,8 @@ test('runner search ranks on training only and keeps later sessions separate', (
 
 test('runner search loads historical minute data once and bounds its date range', async () => {
   const history = minuteBars(); let calls = 0;
-  const broker = { async bars() { calls++; return { bars: history, nextPageToken: null }; } };
+  const broker = { async calendar() { return days.map(date => ({ date, open: '09:30', close: '16:00' })); },
+    async bars() { calls++; return { bars: history, nextPageToken: null }; } };
   const service = createRunnerSweepService({ broker, feed: 'iex', now: () => Date.parse('2026-12-19T12:00:00Z') });
   await assert.rejects(service.run({ from: '2026-12-08', to: '2026-12-18' }, { values, version: 4 }), /at least 14/);
   assert.equal(calls, 0);

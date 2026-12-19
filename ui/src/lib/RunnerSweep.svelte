@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { api } from './api.js';
   import HelpTip from './HelpTip.svelte';
+  import RunnerDataQuality from './RunnerDataQuality.svelte';
   let config = $state(null);
   let form = $state(null);
   let runs = $state([]);
@@ -60,6 +61,7 @@
       <p class="caption mt-3">{result.grid.eligible} of {result.grid.candidates} combinations qualified. Ranked on training return only; holdout results did not select the leader.</p>
       <div class="sweep-baseline"><div><span>Saved runner {result.savedSettings.shortWindow} / {result.savedSettings.longWindow}</span><strong>Training: {result.savedSettings.training.totalReturnPct}% · {result.savedSettings.training.completedTrades} trades</strong><strong>Holdout: {result.savedSettings.validation.totalReturnPct}% · {result.savedSettings.validation.completedTrades} trades</strong></div>{#if result.leader}<div><span>Training leader {result.leader.shortWindow} / {result.leader.longWindow}</span><strong>Training: {result.leader.training.totalReturnPct}% · {result.leader.training.completedTrades} trades</strong><strong>Holdout: {result.leader.validation.totalReturnPct}% · {result.leader.validation.completedTrades} trades</strong></div>{/if}</div>
       {#if result.leader}<p class="caption mt-3">The leader is a research result. It is not applied to the runner. Inspect its later-period performance and trade count before changing settings.</p>{:else}<p class="caption mt-3">No combination met the three-training-trade threshold. Try a different date range; there is no ranked leader.</p>{/if}
+      <RunnerDataQuality quality={selected.dataset.quality}/>
       <div class="table-wrap mt-4"><table><thead><tr><th>Rank</th><th>Short / long</th><th>Training trades</th><th>Training return</th><th>Training drawdown</th><th>Holdout trades</th><th>Holdout return</th></tr></thead><tbody>{#each result.candidates as item, index}<tr><td>{item.eligible ? index + 1 : '—'}</td><td><strong>{item.shortWindow} / {item.longWindow}</strong></td><td>{item.training.completedTrades}</td><td class:positive={item.training.totalReturnPct > 0} class:negative={item.training.totalReturnPct < 0}>{item.training.totalReturnPct}%</td><td>{item.training.maxDrawdownPct}%</td><td>{item.validation?.completedTrades ?? '—'}</td><td class:positive={item.validation?.totalReturnPct > 0} class:negative={item.validation?.totalReturnPct < 0}>{item.validation ? `${item.validation.totalReturnPct}%` : '—'}</td></tr>{/each}</tbody></table></div>
       <details class="mt-4"><summary>Method and dataset</summary><p>{result.methodology}</p><p>Alpaca {selected.dataset.feed.toUpperCase()} raw minute bars · SHA-256 {selected.dataset.sha256}</p></details>
     </div>

@@ -83,13 +83,7 @@ TEST_DATABASE_URL=postgres://trading:local_only@127.0.0.1:5432/trading_test npm 
 
 Create the test database once. Tests refuse a non-local database or a name without `_test`, create a unique temporary schema, and clean only that schema. They use a mocked broker and cannot access external network endpoints.
 
-To back up the development database:
-
-```sh
-docker compose exec -T postgres pg_dump -U trading trading > trading-backup.sql
-```
-
-Treat the backup as private account history. `docker compose down` preserves the volume; `down -v` deletes it and is not a normal recovery step.
+To back up the development database, run `npm run backup`. Check it later with `npm run backup:verify` or perform a disposable restore with `npm run backup:restore-test`. The archive and SHA-256 sidecar remain in the ignored `backups/` directory with private filesystem permissions. The restore test does not modify the active database. See [backup and recovery](backups.md). `docker compose down` preserves the volume; `down -v` deletes it and is not a normal recovery step.
 
 ## Switching the active account
 

@@ -13,3 +13,4 @@ ui/build/
 /data/*.csv.gz
 /reports/*.json
 /.local/
+/backups/

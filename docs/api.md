@@ -69,6 +69,8 @@ Local collection endpoints accept `limit` (1–500, default 100) and `offset` (d
 
 Successful backtests are saved automatically. Each record includes the active paper/live environment label, strategy ID and version, all validated parameters, dataset metadata and SHA-256, metrics, comparison runs, optional robustness checks, and the full trade ledger. Invalid or interrupted tests are not saved as completed runs. History is immutable through the API: there are no update or delete routes.
 
+New runner replay, search and walk-forward records include `dataset.quality` with per-session expected/observed minute counts, missing minutes, complete five-minute candles, gap lengths and early-close flags, plus `dataset.calendarSha256`. Old saved runs may not contain those fields. The quality status is diagnostic; it does not filter or alter simulated trades.
+
 ## Controlled input
 
 ```json

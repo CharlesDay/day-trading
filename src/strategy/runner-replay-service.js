@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { runnerDescriptor } from './parameter-runner.js';
 import { simulateRunnerReplay, validateMinuteBars } from './runner-replay.js';
+import { analyzeRunnerMinuteCoverage } from './runner-data-quality.js';
 
 export const runnerReplayDescriptor = Object.freeze({ id: 'parameter-sma-intraday-replay', version: runnerDescriptor.version,
   purpose: 'Historical research using the paper runner signal rules; never submits orders' });
@@ -47,9 +48,13 @@ export async function loadRunnerMinuteDataset(broker, { symbol, from, to, feed }
   } while (pageToken);
   validateMinuteBars(bars);
   const sha256 = createHash('sha256').update(JSON.stringify(bars)).digest('hex');
+  const calendar = await broker.calendar(from, to);
+  const quality = analyzeRunnerMinuteCoverage(bars, calendar);
+  const calendarSha256 = createHash('sha256').update(JSON.stringify(calendar.map(day =>
+    ({ date: day.date, open: day.open, close: day.close })).sort((a, b) => a.date.localeCompare(b.date)))).digest('hex');
   return { bars, dataset: { provider: 'Alpaca', symbol, feed, adjustment: 'raw', timeframe: '1Min',
     requestedFrom: from, requestedTo: to, first: bars[0].timestamp, last: bars.at(-1).timestamp,
-    bars: bars.length, sha256 } };
+    bars: bars.length, sha256, calendarSha256, quality } };
 }
 
 export function createRunnerReplayService({ broker, feed, now = () => Date.now() }) {

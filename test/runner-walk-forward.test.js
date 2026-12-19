@@ -46,7 +46,8 @@ test('walk-forward folds expand training and keep each holdout out of its own ra
 
 test('walk-forward validates dates before fetching and loads one historical dataset', async () => {
   let calls = 0;
-  const broker = { async bars() { calls++; return { bars: history(), nextPageToken: null }; } };
+  const broker = { async calendar() { return marketDays().map(date => ({ date, open: '09:30', close: '16:00' })); },
+    async bars() { calls++; return { bars: history(), nextPageToken: null }; } };
   const service = createRunnerWalkForwardService({ broker, feed: 'iex', now: () => Date.parse('2026-12-31T12:00:00Z') });
   await assert.rejects(service.run({ from: '2026-12-10', to: '2026-12-30' }, { values, version: 3 }), /at least 25/);
   assert.equal(calls, 0);
