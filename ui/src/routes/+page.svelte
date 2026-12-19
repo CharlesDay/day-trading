@@ -4,6 +4,7 @@
   import HelpTip from '../lib/HelpTip.svelte';
   import { help } from '../lib/help.js';
   import EquityChart from '../lib/EquityChart.svelte';
+  import NewsPage from '../lib/NewsPage.svelte';
   import { fixedRiskProjection } from '../lib/r-projection.js';
   import { money, signedMoney, number, time, shortTime, human, tone, terminal, orderData } from '../lib/format.js';
   import { api, exportCsv } from '../lib/api.js';
@@ -24,7 +25,7 @@
   let projectionCapital = $state(4000); let projectionRiskPercent = $state(3);
   const nav = [{ id: 'overview', label: 'Overview', icon: 'overview' }, { id: 'journal', label: 'Trade journal', icon: 'journal' },
     { id: 'orders', label: 'Orders', icon: 'orders' }, { id: 'signals', label: 'Signals & decisions', icon: 'signal' },
-    { id: 'strategy', label: 'Strategy lab', icon: 'trend' }, { id: 'risk', label: 'Risk & controls', icon: 'shield' }];
+    { id: 'strategy', label: 'Strategy lab', icon: 'trend' }, { id: 'news', label: 'Market news', icon: 'news' }, { id: 'risk', label: 'Risk & controls', icon: 'shield' }];
   const journalData = $derived(journal ?? data?.journal);
   const stats = $derived(journalData?.summary?.[scope]);
   const openOrders = $derived((data?.orders ?? []).filter(o => !terminal.has(o.status)));
@@ -212,8 +213,8 @@
   <div class="main-shell">
     <header class="topbar"><div class="breadcrumb">Workspace <span>/</span> <strong>{title}</strong></div><div class="flex items-center gap-4"><div class="segmented account-switch" aria-label="Account view"><button class:chosen={accountView === 'paper'} onclick={() => switchAccount('paper')}>Paper</button><button class:chosen={accountView === 'live'} onclick={() => switchAccount('live')}>Live</button></div><HelpTip text={help.accountView} placement="bottom" align="right"/><span class="badge" class:green={data?.mode === 'paper'} class:red={data?.mode === 'live'}>{data?.mode === 'live' ? 'LIVE ACTIVE · READ ONLY' : 'PAPER ACTIVE'}</span><HelpTip text={help.activeMode} placement="bottom" align="right"/><span class="top-connection"><i class:online={data?.connected && !error}></i>{error ? 'Engine offline' : data?.connected ? 'Engine connected' : 'Engine connecting'}</span></div></header>
     <main>
-      <div class="route-anchors" aria-hidden="true"><span id="overview"></span><span id="journal"></span><span id="orders"></span><span id="signals"></span><span id="strategy"></span><span id="risk"></span></div>
-      <div class="page-heading"><div><div class="eyebrow">YOUR EDGE STARTS WITH VISIBILITY</div><h1>{accountView === 'live' ? 'Live account overview' : data?.mode === 'live' ? 'Paper account overview' : tab === 'overview' ? 'Portfolio overview' : title}</h1><p>{accountView === 'live' ? 'Balances and holdings from your live Alpaca account. Viewing only.' : tab === 'strategy' ? 'Replay the NQ rules, tune parameters, and inspect robustness before paper execution.' : data?.mode === 'live' ? 'Balances and holdings from your paper account. Viewing only.' : tab === 'overview' ? 'Your account, execution, and outcomes. All in one place.' : tab === 'journal' ? 'From the first fill to the final exit. Every trade accounted for.' : tab === 'orders' ? 'Follow every order from intent to its final broker status.' : tab === 'signals' ? 'See what was proposed, what passed, and why.' : 'Hard limits and deliberate controls for your active account.'}</p></div><div class="heading-actions"><button class="button secondary icon-button" aria-label="Refresh dashboard" disabled={refreshing} onclick={refresh}><Icon name="refresh"/></button><button class="button primary" style:display={accountView === 'live' || data?.mode === 'live' || tab === 'strategy' ? 'none' : undefined} disabled={!canOrder || !!pendingOrder} onclick={() => confirm('order')} title={!marketOpen ? 'Paper orders require an open market' : 'Create an explicit paper test signal'}><Icon name="plus" size={18}/>Paper order</button></div></div>
+      <div class="route-anchors" aria-hidden="true"><span id="overview"></span><span id="journal"></span><span id="orders"></span><span id="signals"></span><span id="strategy"></span><span id="news"></span><span id="risk"></span></div>
+      <div class="page-heading"><div><div class="eyebrow">YOUR EDGE STARTS WITH VISIBILITY</div><h1>{tab === 'news' ? 'Market news' : accountView === 'live' ? 'Live account overview' : data?.mode === 'live' ? 'Paper account overview' : tab === 'overview' ? 'Portfolio overview' : title}</h1><p>{tab === 'news' ? 'Follow current headlines and stock movers before reviewing a ticker.' : accountView === 'live' ? 'Balances and holdings from your live Alpaca account. Viewing only.' : tab === 'strategy' ? 'Replay the NQ rules, tune parameters, and inspect robustness before paper execution.' : data?.mode === 'live' ? 'Balances and holdings from your paper account. Viewing only.' : tab === 'overview' ? 'Your account, execution, and outcomes. All in one place.' : tab === 'journal' ? 'From the first fill to the final exit. Every trade accounted for.' : tab === 'orders' ? 'Follow every order from intent to its final broker status.' : tab === 'signals' ? 'See what was proposed, what passed, and why.' : 'Hard limits and deliberate controls for your active account.'}</p></div><div class="heading-actions"><button class="button secondary icon-button" aria-label="Refresh dashboard" disabled={refreshing} onclick={refresh}><Icon name="refresh"/></button><button class="button primary" style:display={accountView === 'live' || data?.mode === 'live' || tab === 'strategy' || tab === 'news' ? 'none' : undefined} disabled={!canOrder || !!pendingOrder} onclick={() => confirm('order')} title={!marketOpen ? 'Paper orders require an open market' : 'Create an explicit paper test signal'}><Icon name="plus" size={18}/>Paper order</button></div></div>
 
       {#if error}<div class="banner error" role="alert"><Icon name="info"/><div><strong>Connection interrupted</strong><p>{error} {data ? `Last updated ${time(data.generatedAt)} CT.` : 'Run npm start to start the local engine.'}</p></div><button class="button subtle" onclick={refresh}>Retry</button></div>{/if}
       {#if accountView === 'paper' && data?.mode === 'paper' && !data.credentialsConfigured}<div class="banner"><Icon name="wallet"/><div><strong>Connect your paper account</strong><p>Add ALPACA_PAPER_KEY and ALPACA_PAPER_SECRET to .env, then run npm start again. No real-money account is needed.</p></div></div>{:else if accountView === 'paper' && data?.mode === 'paper' && !data.connected && !error}<div class="banner error"><Icon name="info"/><div><strong>Broker reconciliation is not current</strong><p>Displayed snapshots may be stale. Order entry is unavailable until the engine reconnects.</p></div></div>{/if}
@@ -221,7 +222,7 @@
       {#if accountView === 'paper' && data?.mode === 'paper' && pendingOrder}<div class="banner"><Icon name="info"/><div><strong>An unconfirmed paper request is saved</strong><p>Review its status before another order. Signal {pendingOrder.body?.id}.</p></div><button class="button subtle" onclick={() => confirm('retry')}>Review request</button></div>{/if}
       {#if notice}<div class="banner" class:error={notice.kind === 'error'} role="status"><Icon name={notice.kind === 'error' ? 'info' : 'check'}/><p>{notice.text}</p><button class="icon-button" aria-label="Dismiss notification" onclick={() => notice = null}><Icon name="close" size={18}/></button></div>{/if}
 
-      {#if (accountView === 'live' || data?.mode === 'live') && tab !== 'strategy'}
+      {#if (accountView === 'live' || data?.mode === 'live') && tab !== 'strategy' && tab !== 'news'}
         {#if data?.mode === 'live' && accountView === 'live' && tab === 'risk'}
           <section class="panel"><div class="panel-heading"><h2>Hard risk limits · live account</h2><button class="button secondary" onclick={editSettings}>Edit settings</button></div>
             <div class="risk-grid">{#each [['MAX_ORDER_VALUE','Maximum order',money(data.risk.MAX_ORDER_VALUE)],['MAX_POSITION_VALUE','Maximum position',money(data.risk.MAX_POSITION_VALUE)],['MAX_PORTFOLIO_EXPOSURE','Portfolio exposure',money(data.risk.MAX_PORTFOLIO_EXPOSURE)],['MAX_DAILY_LOSS','Daily loss limit',money(data.risk.MAX_DAILY_LOSS)],['MAX_TRADES_PER_DAY','Orders per day',data.risk.MAX_TRADES_PER_DAY],['MAX_DATA_AGE_SECONDS','Maximum data age',`${data.risk.MAX_DATA_AGE_SECONDS} seconds`]] as [key, label, value]}<div><span class="risk-label">{label}<HelpTip text={help[key]}/></span><strong>{value}</strong></div>{/each}</div>
@@ -259,7 +260,9 @@
       {:else}
       {#if !data && tab !== 'strategy'}<div class="loading-state"><span class="loading-ring"></span><h2>Connecting your workspace</h2><p>Loading account snapshots and execution history…</p></div>
       {:else}
-        {#if tab === 'strategy'}
+        {#if tab === 'news'}
+          <NewsPage/>
+        {:else if tab === 'strategy'}
           {#if backtestError}<div class="banner error" role="alert"><Icon name="info"/><p>{backtestError}</p></div>{/if}
           {#if !backtestConfig}<div class="loading-state"><span class="loading-ring"></span><h2>Loading strategy lab</h2><p>Checking the local NQ dataset and default parameters…</p></div>
           {:else}

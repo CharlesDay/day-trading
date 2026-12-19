@@ -22,6 +22,7 @@
     search: 'M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14 M15 15l6 6',
     code: 'M8 6l-6 6 6 6 M16 6l6 6-6 6 M14 3l-4 18',
     trend: 'M3 17l6-6 4 4 8-11 M15 4h6v6',
+    news: 'M4 4h14v16H6a2 2 0 0 1-2-2z M18 8h2v10a2 2 0 0 1-2 2 M7 8h8 M7 12h8 M7 16h5',
   };
 </script>
 <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" {...rest}><path d={paths[name] ?? paths.signal}/></svg>

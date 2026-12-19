@@ -10,6 +10,7 @@ import { chicagoTime } from '../time.js';
 import { descriptor } from '../strategy/controlled.js';
 import { backtestDescriptor, createBacktestService } from '../strategy/backtest-service.js';
 import { equityDescriptor, createEquityBacktestService } from '../strategy/equity-backtest-service.js';
+import { createNewsService } from '../news/service.js';
 function fail(message, status = 400) { const e = new Error(message); e.statusCode = status; throw e; }
 function backtestRecord(row) {
   return { id: row.id, mode: row.mode, strategyId: row.strategy_id, strategyVersion: row.strategy_version,
@@ -29,6 +30,8 @@ async function jsonBody(req) {
 export function createServer({ engine, store, broker, liveView = null, paperView = null, onRestart = () => {}, config, streams, logger,
   backtest = createBacktestService(), equityBacktest = null }) {
   const equityResearch = equityBacktest ?? createEquityBacktestService({ broker });
+  const news = createNewsService({ broker, logger });
+  news.start();
   const dashboard = createDashboard({ engine, store, broker, config, streams });
   const server = http.createServer(async (req, res) => {
     const requestId = randomUUID();
@@ -49,6 +52,19 @@ export function createServer({ engine, store, broker, liveView = null, paperView
         if (path === '/openapi.json') return reply(200, openapi());
         if (path === '/strategy/backtest/config') return reply(200, { backtest: await backtest.config() });
         if (path === '/strategy/equity/config') return reply(200, { backtest: equityResearch.config() });
+        if (path === '/news' || path === '/news/movers' || path === '/news/watchlist') {
+          if (!config.key) fail('Connect an Alpaca account to load market news', 503);
+        }
+        if (path === '/news') {
+          const symbol = (url.searchParams.get('symbol') ?? '').trim().toUpperCase();
+          const limit = Number(url.searchParams.get('limit') ?? 30);
+          return reply(200, { news: await news.articles({ symbol, limit }) });
+        }
+        if (path === '/news/movers') {
+          const top = Number(url.searchParams.get('top') ?? 8);
+          return reply(200, { movers: await news.movers(top) });
+        }
+        if (path === '/news/watchlist') return reply(200, { watchlist: await news.watchlist() });
         const result = await engine.run(async () => {
           if (path === '/strategy/equity/backtests') {
             const limit = Number(url.searchParams.get('limit') ?? 20); const offset = Number(url.searchParams.get('offset') ?? 0);
@@ -202,10 +218,11 @@ export function createServer({ engine, store, broker, liveView = null, paperView
     }
   });
   server.requestTimeout = 30000; server.headersTimeout = 10000;
+  server.on('close', () => { news.stop().catch(() => {}); });
   return server;
 }
 export function openapi() {
-  const reads = ['/settings', '/strategy/backtest/config', '/strategy/backtests', '/strategy/backtests/{id}', '/strategy/equity/config', '/strategy/equity/backtests', '/strategy/equity/backtests/{id}', '/paper/overview', '/live/overview', '/dashboard', '/journal', '/health', '/ready', '/status', '/account', '/positions', '/orders', '/trades', '/signals', '/strategies',
+  const reads = ['/settings', '/strategy/backtest/config', '/strategy/backtests', '/strategy/backtests/{id}', '/strategy/equity/config', '/strategy/equity/backtests', '/strategy/equity/backtests/{id}', '/news', '/news/movers', '/news/watchlist', '/paper/overview', '/live/overview', '/dashboard', '/journal', '/health', '/ready', '/status', '/account', '/positions', '/orders', '/trades', '/signals', '/strategies',
     '/performance', '/risk/status', '/clock', '/calendar', '/market/latest', '/market/bars', '/broker/orders',
     '/audit/decisions', '/audit/risk', '/audit/order-events', '/audit/events', '/audit/snapshots', '/audit/sessions'];
   const writes = ['/strategy/backtest', '/trading/environment', '/settings', '/trading/start', '/trading/stop', '/trading/kill-switch', '/test/signals', '/positions/close', '/orders/cancel', '/reconcile'];
