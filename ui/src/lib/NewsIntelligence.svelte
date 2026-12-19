@@ -72,6 +72,7 @@
       <div class="eyebrow">OBSERVATION AGENT <span class="dot"></span> {agent?.observing ? 'RUNNING' : 'ON DEMAND'}</div>
       <h2>News + trend assessments</h2>
       <p class="caption">Checks timestamped Alpaca headlines against completed daily bars. Watches {agent?.symbols?.join(', ') || 'configured symbols'} every 2 hours.</p>
+      <p class="caption">A 1 day outcome uses the next trading day's close after the assessment. The worker checks hourly and retries each pending assessment at most once every 6 hours. Weekends and market holidays do not count.</p>
     </div>
     <div class="stats">
       <div><strong>{rows.length}</strong><span>Saved</span></div>
@@ -94,7 +95,7 @@
         <article class="assessment">
           <div class="assessment-top">
             <div><strong class="ticker">{row.symbol}</strong><span class="verdict" class:bullish={row.assessment.verdict === 'bullish'} class:bearish={row.assessment.verdict === 'bearish'}>{row.assessment.verdict}</span><span class="date">{when(row.assessedAt)}</span></div>
-            <div class="outcome">{#if row.outcomes?.['1d']}1 day <b class:up={row.outcomes['1d'].returnPct >= 0} class:down={row.outcomes['1d'].returnPct < 0}>{row.outcomes['1d'].returnPct >= 0 ? '+' : ''}{row.outcomes['1d'].returnPct.toFixed(2)}%</b>{:else}Outcome pending{/if}</div>
+            <div class="outcome">{#if row.outcomes?.['1d']}1 day <b class:up={row.outcomes['1d'].returnPct >= 0} class:down={row.outcomes['1d'].returnPct < 0}>{row.outcomes['1d'].returnPct >= 0 ? '+' : ''}{row.outcomes['1d'].returnPct.toFixed(2)}%</b>{:else}1 day: waiting for next trading day close{/if}</div>
           </div>
           <p class="reason">{row.assessment.reason}</p>
           {#if row.assessment.proposalGate}<p class="gate">No proposal: {row.assessment.proposalGate}</p>{/if}
