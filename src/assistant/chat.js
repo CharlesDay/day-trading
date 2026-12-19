@@ -113,7 +113,8 @@ export function createSiteAssistant({ config, news, intelligence, broker, engine
         return buildJournal(await store.journalData(), positions);
       });
       return { mode: config.mode, methodology: journal.methodology, account: journal.summary.account,
-        platform: journal.summary.platform, recentTrades: journal.trades.slice(0, 5).map(item => ({
+        platform: journal.summary.platform, byStrategy: journal.summary.byStrategy.slice(0, 5),
+        mixed: journal.summary.mixed, recentTrades: journal.trades.slice(0, 5).map(item => ({
           symbol: item.symbol, status: item.status, closedAt: item.closedAt, outcome: item.outcome,
           realizedPnl: item.realizedPnl, attribution: item.attribution })) };
     }

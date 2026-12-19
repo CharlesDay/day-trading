@@ -33,9 +33,12 @@
     { id: 'orders', label: 'Orders', icon: 'orders' }, { id: 'signals', label: 'Signals & decisions', icon: 'signal' },
     { id: 'strategy', label: 'Strategy lab', icon: 'trend' }, { id: 'runner', label: 'Strategy runner', icon: 'trend' }, { id: 'news', label: 'Market news', icon: 'news' }, { id: 'risk', label: 'Risk & controls', icon: 'shield' }];
   const journalData = $derived(journal ?? data?.journal);
-  const stats = $derived(journalData?.summary?.[scope]);
+  const strategyScope = $derived(scope.startsWith('strategy:') ? scope.slice('strategy:'.length) : null);
+  const stats = $derived(strategyScope ? journalData?.summary?.byStrategy?.find(item => item.id === strategyScope) : journalData?.summary?.[scope]);
+  function matchesScope(trade) { return scope === 'account' || (scope === 'platform' && trade.attribution === 'platform') ||
+    (strategyScope && trade.strategies.length === 1 && trade.strategies[0] === strategyScope); }
   const openOrders = $derived((data?.orders ?? []).filter(o => !terminal.has(o.status)));
-  const selectedRows = $derived((journalData?.trades ?? []).filter(t => (scope === 'account' || t.attribution === 'platform') &&
+  const selectedRows = $derived((journalData?.trades ?? []).filter(t => matchesScope(t) &&
     (tradeFilter === 'all' || t.status === tradeFilter || t.outcome === tradeFilter) && t.symbol.toLowerCase().includes(search.toLowerCase())));
   const orderRows = $derived((data?.orders ?? []).filter(o => orderFilter === 'all' || (orderFilter === 'open' ? !terminal.has(o.status) : o.status === orderFilter)));
   const marketOpen = $derived(Boolean(data?.clock?.open && Date.now() - Date.parse(data.clock.timestamp) < 120000));
@@ -230,7 +233,7 @@
     finally { busy = false; }
   }
   async function downloadJournal() {
-    try { journal = (await api('/journal')).journal; exportCsv(journal.trades.filter(t => scope === 'account' || t.attribution === 'platform')); }
+    try { journal = (await api('/journal')).journal; exportCsv(journal.trades.filter(matchesScope)); }
     catch (e) { notice = { kind: 'error', text: e.message }; }
   }
 </script>
@@ -444,7 +447,12 @@
             {:else}<div class="empty-state journal-empty"><div class="empty-icon"><Icon name="journal" size={26}/></div><div><h3>Your journal starts with a fill</h3><p>Every paper trade will have a story: its signal, risk checks, entry, exit, and result.</p></div><button class="button secondary" onclick={() => navigate('signals')}>Explore decisions</button></div>{/if}
           </section>
         {:else if tab === 'journal'}
-          <section class="panel"><div class="panel-heading flex-wrap"><div class="segmented"><button class:chosen={scope === 'account'} onclick={() => scope = 'account'}>Account-wide</button><button class:chosen={scope === 'platform'} onclick={() => scope = 'platform'}>Platform only</button></div><HelpTip text={help.sourceScope}/><button class="button secondary" onclick={downloadJournal}><Icon name="download" size={17}/>Export CSV</button></div>
+          <section class="panel strategy-score-panel"><div class="panel-heading"><div><h2>Performance by source</h2><p class="caption mt-1">Completed position cycles and realized P&amp;L from recorded fills.</p></div><HelpTip text={help.strategyAttribution}/></div>
+            {#if journalData?.summary?.byStrategy?.length}<div class="strategy-score-grid">{#each journalData.summary.byStrategy as item}<button type="button" class:selected={strategyScope === item.id} onclick={() => scope = `strategy:${item.id}`}><span>{item.id}</span><strong class={tone(item.realizedPnl)}>{signedMoney(item.realizedPnl)}</strong><small>{item.completed} completed · {item.wins} wins · {item.losses} losses · {item.openPositions} open</small></button>{/each}</div>
+            {:else}<p class="caption mt-3">No completed or open position cycles belong to a single recorded strategy yet.</p>{/if}
+            {#if Number(journalData?.summary?.mixed?.realizedPnl) !== 0 || journalData?.summary?.mixed?.completed}<p class="caption mt-3">Mixed-source cycles: {money(journalData.summary.mixed.realizedPnl)} realized across {journalData.summary.mixed.completed} completed trades. They are excluded from strategy totals.</p>{/if}
+          </section>
+          <section class="panel mt-5"><div class="panel-heading flex-wrap"><div class="segmented"><button class:chosen={scope === 'account'} onclick={() => scope = 'account'}>Account-wide</button><button class:chosen={scope === 'platform'} onclick={() => scope = 'platform'}>Platform only</button></div><select class="journal-strategy-select" aria-label="Filter journal by strategy" value={strategyScope ?? ''} onchange={event => scope = event.currentTarget.value ? `strategy:${event.currentTarget.value}` : 'account'}><option value="">Choose strategy</option>{#each journalData?.summary?.byStrategy ?? [] as item}<option value={item.id}>{item.id}</option>{/each}</select><HelpTip text={help.sourceScope}/><button class="button secondary" onclick={downloadJournal}><Icon name="download" size={17}/>Export CSV</button></div>
             <div class="filter-row"><label class="search-field"><Icon name="search" size={18}/><input aria-label="Search journal by symbol" placeholder="Search symbol…" bind:value={search}/></label><select aria-label="Filter trade journal" bind:value={tradeFilter}><option value="all">All outcomes</option><option value="open">Open trades</option><option value="closed">Closed trades</option><option value="win">Wins</option><option value="loss">Losses</option><option value="breakeven">Breakeven</option></select><span class="caption help-inline">{selectedRows.length} trades · FIFO matching<HelpTip text={help.fifo}/></span></div>
             {#if selectedRows.length}<div class="table-wrap"><table><thead><tr><th>Symbol / source</th><th>Entry / exit</th><th>Shares</th><th>Average prices</th><th>Realized P&amp;L</th><th>Outcome</th><th></th></tr></thead><tbody>{#each selectedRows as trade}<tr><td><strong>{trade.symbol}</strong><small>{human(trade.attribution)}</small></td><td>{time(trade.openedAt)}<small>{trade.closedAt ? time(trade.closedAt) : 'Position remains open'}</small></td><td>{number(trade.quantity)}<small>{number(trade.remainingQty)} remaining</small></td><td>{money(trade.entryPrice)}<small>{money(trade.exitPrice)} exit</small></td><td class={tone(trade.realizedPnl)}>{signedMoney(trade.realizedPnl)}</td><td><span class="badge" class:green={trade.outcome === 'win'} class:red={trade.outcome === 'loss'} class:amber={trade.outcome === 'open'}>{human(trade.outcome)}</span></td><td><button class="text-button" onclick={() => { selectedTrade = trade; audit = null; }}>Details</button></td></tr>{/each}</tbody></table></div>
             {:else}<div class="empty-state"><div class="empty-icon"><Icon name="journal" size={28}/></div><h3>{search || tradeFilter !== 'all' ? 'No matching trades' : 'A clean slate'}</h3><p>{search || tradeFilter !== 'all' ? 'Try another symbol or outcome filter.' : 'Filled orders will be paired into trades here. No simulated results or placeholder performance.'}</p></div>{/if}

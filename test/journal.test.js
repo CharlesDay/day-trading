@@ -28,6 +28,28 @@ test('unknown basis is excluded; mixed activity is never counted as platform-onl
   assert.equal(report.unmatched[0].qty,'1'); assert.equal(report.summary.account.realizedPnl,'10');
   assert.equal(report.summary.platform.completed,0); assert.equal(report.trades[0].attribution,'mixed');
 });
+test('strategy scorecards count only pure strategy cycles and keep mixed activity separate', () => {
+  const rows = [
+    fill('n1','buy','1','100',t(0),{strategyId:'news-trend',strategyVersion:'1'}),
+    fill('n2','sell','1','110',t(1),{strategyId:'news-trend',strategyVersion:'1'}),
+    fill('r1','buy','1','100',t(2),{strategyId:'parameter-runner',strategyVersion:'2'}),
+    fill('r2','sell','1','90',t(3),{strategyId:'parameter-runner',strategyVersion:'2'}),
+    fill('m1','buy','1','100',t(4),{strategyId:'news-trend',strategyVersion:'1'}),
+    fill('m2','sell','1','120',t(5),{strategyId:'parameter-runner',strategyVersion:'2'}),
+    fill('e1','buy','1','100',t(6)), fill('e2','sell','1','105',t(7)),
+  ];
+  const report = buildJournal(rows);
+  const news = report.summary.byStrategy.find(item => item.id === 'news-trend@1');
+  const runner = report.summary.byStrategy.find(item => item.id === 'parameter-runner@2');
+  assert.deepEqual({ completed: news.completed, wins: news.wins, realizedPnl: news.realizedPnl },
+    { completed: 1, wins: 1, realizedPnl: '10' });
+  assert.deepEqual({ completed: runner.completed, losses: runner.losses, realizedPnl: runner.realizedPnl },
+    { completed: 1, losses: 1, realizedPnl: '-10' });
+  assert.equal(report.summary.platform.realizedPnl, '0');
+  assert.equal(report.summary.mixed.realizedPnl, '20');
+  assert.equal(report.summary.external.realizedPnl, '5');
+  assert.equal(report.summary.account.realizedPnl, '25');
+});
 test('duplicate fill IDs, inventory discrepancies and zero-price fills are handled', () => {
   const rows=[fill('a','buy','1','0',t(0)), fill('a','buy','1','0',t(0))];
   const report=buildJournal(rows,[{symbol:'QQQ',qty:'2',unrealizedPnl:'0'}]);

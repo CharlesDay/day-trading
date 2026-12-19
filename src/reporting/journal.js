@@ -66,7 +66,14 @@ export function buildJournal(fills, positions = []) {
     if (!tracked.eq(broker)) discrepancies.push({ symbol, journalQty: tracked.toString(), brokerQty: broker.toString(),
       reason: 'Recorded fills and broker inventory differ. Transfers, corporate actions or missing history may affect this journal.' });
   }
-  return { trades: rows, summary: { account: summarize(rows), platform: summarize(rows.filter(t => t.attribution === 'platform')),
+  const purePlatform = rows.filter(t => t.attribution === 'platform' && t.strategies.length === 1);
+  const byStrategy = [...new Set(purePlatform.map(t => t.strategies[0]))].sort().map(id => {
+    const own = purePlatform.filter(t => t.strategies[0] === id);
+    return { id, ...summarize(own), openPositions: own.filter(t => t.status === 'open').length };
+  });
+  return { trades: rows, summary: { account: summarize(rows), platform: summarize(purePlatform), byStrategy,
+    mixed: summarize(rows.filter(t => t.attribution === 'mixed')),
+    external: summarize(rows.filter(t => t.attribution === 'external')),
     realizedPnl: realized.toString(), unrealizedPnl: positions.reduce((total, p) => total.plus(p.unrealizedPnl ?? 0), D(0)).toString(), fillCount: seen.size },
-    unmatched, discrepancies, methodology: 'FIFO, gross of fees. A completed trade is a long position cycle back to zero. Not tax accounting. Win rate includes breakeven trades in its denominator.' };
+    unmatched, discrepancies, methodology: 'FIFO, gross of fees. A completed trade is a long position cycle back to zero. Strategy totals include only cycles whose recorded fills all share one strategy and version; mixed or external cycles are shown separately. Not tax accounting. Win rate includes breakeven trades in its denominator.' };
 }
