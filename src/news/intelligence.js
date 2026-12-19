@@ -87,7 +87,7 @@ export function outcomeFor(record, bars, now) {
   return outcomes;
 }
 
-export function createNewsIntelligence({ broker, news, store, engine, config, now = () => Date.now(), logger = console }) {
+export function createNewsIntelligence({ broker, news, store, engine, config, acceptance = null, now = () => Date.now(), logger = console }) {
   let scanTimer;
   let outcomeTimer;
   let scanning = false;
@@ -96,7 +96,8 @@ export function createNewsIntelligence({ broker, news, store, engine, config, no
   let lastError = null;
   const service = {
     status() { return { observing: Boolean(scanTimer), symbols: config.symbols, lastScanAt, lastError,
-      execution: 'disabled', note: 'Approval records a review only. This worker cannot submit broker orders.' }; },
+      execution: config.mode === 'paper' && config.newsPaperExecutionEnabled ? 'gated' : 'disabled',
+      note: 'A reviewed proposal needs separate paper acceptance, an enabled paper execution setting, and an explicit submit action.' }; },
     async list({ symbol = '', limit = 30 } = {}) {
       if (symbol && !SYMBOL.test(symbol)) throw new Error('Invalid assessment symbol');
       if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new Error('Invalid assessment limit');
@@ -169,6 +170,109 @@ export function createNewsIntelligence({ broker, news, store, engine, config, no
         if (!row) { const error = new Error('Proposal not found, already reviewed, or expired'); error.statusCode = 409; throw error; }
         await store.event('news_proposal_review', { id, symbol: row.symbol, decision, orderSubmitted: false });
         return row;
+      });
+    },
+    async submitApproved(id) {
+      if (!/^[0-9a-f-]{36}$/i.test(id)) throw new Error('Invalid assessment ID');
+      if (config.mode !== 'paper' || !config.newsPaperExecutionEnabled) {
+        const error = new Error('News paper execution is disabled in .env'); error.statusCode = 403; throw error;
+      }
+      return engine.run(async () => {
+        if (!(await acceptance?.current())?.verified) throw new Error('Complete and record the paper buy/close acceptance first');
+        const row = (await store.query('SELECT * FROM news_assessments WHERE id=$1 AND mode=$2', [id, 'paper'])).rows[0];
+        if (!row?.proposal || row.proposal.side !== 'buy' || row.assessment.verdict !== 'bullish' || row.review_status !== 'approved') {
+          throw new Error('An approved bullish paper proposal is required');
+        }
+        if (row.execution && await store.signal(id)) return row;
+        if (Date.parse(row.proposal.expiresAt) <= now()) throw new Error('Proposal expired; save and review a new assessment');
+        if (!config.symbols.includes(row.symbol)) throw new Error('Add the ticker to Allowed symbols and restart first');
+        const runtime = await store.state();
+        if (!runtime.enabled || runtime.killSwitch || !engine.reconciled) throw new Error('Paper entries must be enabled and reconciled');
+        const runner = (await store.query("SELECT state,values->>'symbol' AS symbol FROM parameter_runner WHERE mode='paper'")).rows[0];
+        if (runner?.state === 'paper' && runner.symbol === row.symbol) throw new Error('Parameter runner already trades this ticker');
+        const context = await engine.reconcile();
+        const positions = context.positions; const openOrders = context.openOrders;
+        const [market, clock] = await Promise.all([broker.latest(row.symbol), broker.clock()]);
+        const owned = (await store.query(`SELECT s.payload->>'symbol' AS symbol,
+          COALESCE(sum(CASE WHEN f.data->>'side'='buy' THEN (f.data->>'qty')::numeric
+            ELSE -(f.data->>'qty')::numeric END),0) AS qty
+          FROM fills f JOIN orders o ON o.broker_id=f.broker_order_id AND o.mode=f.mode
+          JOIN signals s ON s.id=o.signal_id AND s.mode=o.mode
+          WHERE f.mode='paper' AND s.payload->>'strategyId'='news-trend-proposal'
+          GROUP BY s.payload->>'symbol'`, [])).rows;
+        const activeOwned = owned.filter(item => Number(item.qty) > 0);
+        const newsOpenIds = openOrders.map(order => order.clientId?.startsWith('sig-') ? order.clientId.slice(4) : '')
+          .filter(value => /^[0-9a-f-]{36}$/i.test(value));
+        const newsOpen = (await store.query(`SELECT payload->>'symbol' AS symbol FROM signals
+          WHERE mode='paper' AND id=ANY($1::uuid[]) AND payload->>'strategyId'='news-trend-proposal'`, [newsOpenIds])).rows;
+        const activeSymbols = new Set([...activeOwned.map(item => item.symbol), ...newsOpen.map(item => item.symbol)]);
+        if (activeSymbols.size >= 2 || activeOwned.some(item =>
+          Number(positions.find(p => p.symbol === item.symbol)?.qty ?? 0) !== Number(item.qty))) {
+          throw new Error('News position cap reached or broker inventory differs from news-owned fills');
+        }
+        if (positions.some(p => p.symbol === row.symbol && Number(p.qty) !== 0) || openOrders.some(o => o.symbol === row.symbol)) {
+          throw new Error('Resolve existing position or open order for this ticker');
+        }
+        if (!clock.open) throw new Error('Market is closed');
+        const cap = Math.min(1000, config.risk.MAX_ORDER_VALUE, config.risk.MAX_POSITION_VALUE);
+        const qty = Math.min(Number(row.proposal.qty), Math.floor(cap / (Number(market.price) * 1.02)));
+        if (!Number.isSafeInteger(qty) || qty < 1) throw new Error('Current price exceeds the approved proposal budget');
+        const newsGross = activeOwned.reduce((sum, item) => sum + Math.abs(Number(positions.find(p => p.symbol === item.symbol)?.marketValue ?? 0)), 0);
+        if (!Number.isFinite(newsGross) || newsGross + qty * Number(market.price) * 1.02 > 2000) {
+          throw new Error('Separate news strategy exposure cap would be exceeded');
+        }
+        const signal = { id: row.id, strategyId: 'news-trend-proposal', strategyVersion: row.version,
+          symbol: row.symbol, timestamp: new Date(now()).toISOString(), action: 'BUY', qty,
+          orderType: 'market', reason: 'Explicitly approved news and trend paper proposal', confidence: null,
+          metadata: { assessmentId: row.id, reviewedAt: row.reviewed_at, assessedAt: row.assessed_at } };
+        const requested = { signalId: signal.id, status: 'requested', requestedAt: signal.timestamp, qty };
+        await store.query('UPDATE news_assessments SET execution=$3 WHERE id=$1 AND mode=$2', [id, 'paper', requested]);
+        const result = await engine.process(signal, market);
+        const execution = { ...requested, status: result.status ?? 'duplicate', clientId: result.order?.clientId ?? null };
+        const saved = (await store.query('UPDATE news_assessments SET execution=$3 WHERE id=$1 AND mode=$2 RETURNING *',
+          [id, 'paper', execution])).rows[0];
+        await store.event('news_paper_submission', { assessmentId: id, status: execution.status, signalId: signal.id });
+        return saved;
+      });
+    },
+    async closePosition(id) {
+      if (!/^[0-9a-f-]{36}$/i.test(id)) throw new Error('Invalid assessment ID');
+      if (config.mode !== 'paper') throw new Error('News positions can only close in paper mode');
+      return engine.run(async () => {
+        const row = (await store.query('SELECT * FROM news_assessments WHERE id=$1 AND mode=$2', [id, 'paper'])).rows[0];
+        if (!row?.execution?.signalId) throw new Error('This assessment has no paper position');
+        let idToClose = row.execution.closeSignalId ?? randomUUID();
+        if (row.execution.closeSignalId) {
+          const prior = await store.signalAudit(idToClose);
+          if (prior?.orders?.length) return row;
+          if (prior?.signal && !['risk_rejected', 'held', 'error'].includes(prior.signal.status)) return row;
+          if (prior?.signal) idToClose = randomUUID();
+        }
+        await engine.reconcile();
+        const audit = await store.signalAudit(id);
+        const entry = audit?.orders?.[0];
+        if (entry?.status !== 'filled') throw new Error('Entry must be fully filled before closing through this path');
+        const owned = audit.fills.reduce((sum, fill) => sum + Number(fill.qty), 0);
+        const [positions, openOrders, market, clock] = await Promise.all([
+          broker.positions(), broker.orders({ status: 'open' }), broker.latest(row.symbol), broker.clock(),
+        ]);
+        const held = Number(positions.find(p => p.symbol === row.symbol)?.qty ?? 0);
+        if (!Number.isSafeInteger(owned) || owned < 1 || held !== owned || openOrders.some(o => o.symbol === row.symbol)) {
+          throw new Error('Broker position does not match news-owned filled quantity or an order remains open');
+        }
+        if (!clock.open) throw new Error('Market is closed');
+        const signal = { id: idToClose, strategyId: 'news-trend-proposal', strategyVersion: row.version,
+          symbol: row.symbol, timestamp: new Date(now()).toISOString(), action: 'CLOSE_POSITION',
+          orderType: 'market', reason: 'Explicit close of news and trend paper position', confidence: null,
+          metadata: { assessmentId: row.id, entrySignalId: row.id } };
+        const execution = { ...row.execution, closeSignalId: idToClose, closeStatus: 'requested' };
+        await store.query('UPDATE news_assessments SET execution=$3 WHERE id=$1 AND mode=$2', [id, 'paper', execution]);
+        const result = await engine.process(signal, market);
+        execution.closeStatus = result.status ?? 'duplicate';
+        const saved = (await store.query('UPDATE news_assessments SET execution=$3 WHERE id=$1 AND mode=$2 RETURNING *',
+          [id, 'paper', execution])).rows[0];
+        await store.event('news_paper_close', { assessmentId: id, status: execution.closeStatus, signalId: idToClose });
+        return saved;
       });
     },
     async settlePending() {

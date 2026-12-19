@@ -32,6 +32,8 @@ if (!clock.open) {
 const { positions } = await api('/positions');
 const { orders } = await api('/broker/orders?status=open');
 if (positions.length || orders.length) throw new Error('Use a dedicated empty paper account: positions and open orders must be empty');
+const { runner } = await api('/strategy/runner');
+if (runner.state === 'paper') throw new Error('Set the parameter runner to Off before acceptance so it cannot submit a concurrent paper order');
 await api('/trading/start', {});
 const buyId = randomUUID(); const closeId = randomUUID();
 console.log(JSON.stringify({ mode: 'paper', buySignalId: buyId, closeSignalId: closeId }));
@@ -44,7 +46,8 @@ try {
   const exit = await awaitFill(close.order.clientId);
   const remaining = (await api('/positions')).positions;
   if (remaining.some(p => p.symbol === 'QQQ' && Number(p.qty) !== 0)) throw new Error('Broker still reports a QQQ position; reconcile and inspect');
-  console.log(JSON.stringify({ mode: 'paper', passed: true, entry, exit, positions: remaining }, null, 2));
+  const acceptance = (await api('/paper/acceptance/record', { buySignalId: buyId, closeSignalId: closeId })).result;
+  console.log(JSON.stringify({ mode: 'paper', passed: true, acceptance, entry, exit, positions: remaining }, null, 2));
 } finally {
   await api('/trading/stop', {});
 }

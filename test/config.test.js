@@ -4,10 +4,11 @@ import { loadConfig } from '../src/config/index.js';
 test('paper defaults, fixed endpoints and no credential fallback', () => {
   const c = loadConfig({ ALPACA_LIVE_KEY: 'live', ALPACA_LIVE_SECRET: 'secret' });
   assert.equal(c.mode, 'paper'); assert.equal(c.key, undefined); assert.equal(c.tradingUrl, 'https://paper-api.alpaca.markets');
+  assert.equal(c.newsPaperExecutionEnabled, false);
 });
 for (const env of [{ TRADING_MODE: 'other' }, { LIVE_TRADING_ENABLED: '1' }, { TRADING_MODE: 'live' }, { ALPACA_PAPER_KEY: 'key' }, { MAX_ORDER_VALUE: '0' }, { MAX_TRADES_PER_DAY: '1.5' },
   { ALLOW_SHORTING: 'true' }, { ALLOW_LEVERAGE: 'true' }, { APCA_API_BASE_URL: 'https://api.alpaca.markets' },
-  { HOST: '0.0.0.0' }, { SYMBOLS: '' }, { PORT: '1.5' }, { MARKET_DATA_FEED: 'unknown' }]) {
+  { HOST: '0.0.0.0' }, { SYMBOLS: '' }, { PORT: '1.5' }, { MARKET_DATA_FEED: 'unknown' }, { NEWS_PAPER_EXECUTION_ENABLED: '1' }]) {
   test(`reject unsafe configuration ${JSON.stringify(env)}`, () => assert.throws(() => loadConfig(env)));
 }
 test('test runner blocks even fully configured live mode', () => {

@@ -63,3 +63,64 @@ test('paper proposal review never calls the broker submit path', async () => {
   assert.equal(assessment.proposal.qty, 6);
   assert.equal((await service.review(assessment.id, 'approved')).review_status, 'approved');
 });
+
+test('paper submission requires acceptance and stays idempotent after an approved request', async () => {
+  const id = '00000000-0000-4000-8000-000000000010';
+  let stored = { id, mode: 'paper', symbol: 'SPY', version: 'news-trend-1.0.0',
+    assessed_at: '2026-12-21T15:00:00Z', reviewed_at: '2026-12-21T15:01:00Z', review_status: 'approved',
+    proposal: { side: 'buy', qty: 1, expiresAt: '2026-12-21T15:30:00Z' },
+    assessment: { verdict: 'bullish' }, execution: null };
+  let calls = 0;
+  let ownedRows = [];
+  const store = { mode: 'paper', async state() { return { enabled: true, killSwitch: false }; },
+    async signal() { return calls ? { id } : null; }, async event() {}, async query(sql, values) {
+      if (sql.includes('SELECT * FROM news_assessments')) return { rows: [stored] };
+      if (sql.includes('FROM parameter_runner')) return { rows: [{ state: 'off', symbol: 'QQQ' }] };
+      if (sql.includes("strategyId'='news-trend-proposal'")) return { rows: sql.includes('FROM fills') ? ownedRows : [] };
+      if (sql.includes('UPDATE news_assessments')) { stored = { ...stored, execution: values[2] }; return { rows: [stored] }; }
+      throw new Error(`Unexpected query: ${sql}`);
+    } };
+  const broker = { async positions() { return []; }, async orders() { return []; },
+    async latest() { return { symbol: 'SPY', price: 200, timestamp: '2026-12-21T15:01:00Z' }; },
+    async clock() { return { open: true }; }, async submit() { throw new Error('Submission goes through engine.process'); } };
+  const config = { mode: 'paper', newsPaperExecutionEnabled: true, symbols: ['SPY'],
+    risk: { MAX_ORDER_VALUE: 1000, MAX_POSITION_VALUE: 2000 } };
+  const engine = { reconciled: true, run: fn => fn(), async reconcile() { return { positions: [], openOrders: [] }; }, async process(signal) {
+    calls++;
+    assert.equal(signal.id, id);
+    assert.equal(signal.strategyId, 'news-trend-proposal');
+    return { status: 'accepted', order: { clientId: 'paper-client' } };
+  } };
+  const acceptance = { current: async () => ({ verified: false }) };
+  const service = createNewsIntelligence({ broker, news: {}, store, engine, config, acceptance,
+    now: () => Date.parse('2026-12-21T15:02:00Z') });
+  await assert.rejects(service.submitApproved(id), /acceptance first/);
+  assert.equal(calls, 0);
+  acceptance.current = async () => ({ verified: true });
+  ownedRows = [{ symbol: 'QQQ', qty: '1' }, { symbol: 'AAPL', qty: '1' }];
+  await assert.rejects(service.submitApproved(id), /position cap/);
+  assert.equal(calls, 0);
+  ownedRows = [];
+  assert.equal((await service.submitApproved(id)).execution.status, 'accepted');
+  await service.submitApproved(id);
+  assert.equal(calls, 1);
+});
+
+test('news close refuses a broker position containing other strategy shares', async () => {
+  const id = '00000000-0000-4000-8000-000000000020';
+  const row = { id, mode: 'paper', symbol: 'SPY', version: 'news-trend-1.0.0',
+    execution: { signalId: id, status: 'filled' } };
+  let processed = 0;
+  const store = { mode: 'paper', async query(sql) {
+    if (sql.includes('SELECT * FROM news_assessments')) return { rows: [row] };
+    throw new Error('Unexpected query');
+  }, async signalAudit() { return { orders: [{ status: 'filled' }], fills: [{ qty: '1' }] }; } };
+  const engine = { run: fn => fn(), async reconcile() {}, async process() { processed++; } };
+  const broker = { async positions() { return [{ symbol: 'SPY', qty: '2' }]; }, async orders() { return []; },
+    async latest() { return { symbol: 'SPY', price: '200', timestamp: '2026-12-21T15:00:00Z' }; },
+    async clock() { return { open: true }; } };
+  const service = createNewsIntelligence({ broker, news: {}, store, engine,
+    config: { mode: 'paper', symbols: ['SPY'] } });
+  await assert.rejects(service.closePosition(id), /does not match news-owned/);
+  assert.equal(processed, 0);
+});

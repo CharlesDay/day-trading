@@ -2,7 +2,7 @@
 
 A single-repository JavaScript/Node.js modular monolith for controlled, auditable Alpaca paper trading and local strategy research. PostgreSQL is the only supporting service. No production strategy, AI, cloud infrastructure, or authentication is included. The local dashboard is built with SvelteKit and Tailwind.
 
-**Implementation is available; Phase 1 brokerage acceptance is still pending real paper credentials and a market-hours round trip. Live order controls are deliberately unavailable.**
+**Paper brokerage connectivity is working. The buy/close acceptance round trip is pending market hours. Live order controls are deliberately unavailable.**
 
 ## Start locally
 
@@ -46,6 +46,8 @@ PAPER_ORDER_TEST=true TRADING_MODE=paper npm run test:paper:orders
 ```
 
 This second command requires a running API and a dedicated paper account with no positions or open orders. It refuses non-paper servers. It skips if the market is closed and reports that actual execution remains untested. On timeout or an ambiguous result, it stops new entries and reports the IDs; inspect existing orders and positions before any further action. It does not silently cancel or liquidate a partly completed test. Market fills are not price-guaranteed; use manual limit signals for bounded entry prices.
+
+When the round trip completes, the app verifies both broker fills and the flat QQQ position, then records the acceptance for the active paper account. Check `GET /api/paper/acceptance` for its status. The news worker's separate paper-order route remains disabled until this gate passes and `NEWS_PAPER_EXECUTION_ENABLED=true` is set in the ignored `.env` followed by `npm start`. Approval of a news proposal alone never places an order. See [news and trend observer](docs/news-intelligence.md).
 
 For step-by-step operations, partial fills, cancellations, shutdown, and recovery, see [the runbook](docs/operations.md). Full endpoint details and examples are in [the API guide](docs/api.md), with a basic discovery schema at `/openapi.json`.
 

@@ -5,6 +5,7 @@
   let ticker = $state('SPY');
   let rows = $state([]);
   let agent = $state(null);
+  let acceptance = $state(null);
   let loading = $state(false);
   let busy = $state(false);
   let error = $state('');
@@ -21,6 +22,7 @@
       const result = await api('/news/assessments?limit=30');
       rows = result.assessments;
       agent = result.agent;
+      acceptance = result.acceptance;
       error = '';
     } catch (e) { error = e.message; }
     finally { loading = false; }
@@ -44,6 +46,16 @@
       const result = await api(`/news/assessments/${row.id}/review`, { decision });
       rows = rows.map(item => item.id === row.id ? result.result : item);
       message = `Proposal ${decision}. No order was placed.`;
+    } catch (e) { error = e.message; }
+    finally { busy = false; }
+  }
+  async function paperAction(row, action) {
+    busy = true; error = ''; message = '';
+    try {
+      const result = await api(`/news/assessments/${row.id}/${action}`, {});
+      rows = rows.map(item => item.id === row.id ? result.result : item);
+      message = action === 'submit' ? `Paper buy request: ${result.result.execution?.status ?? 'submitted'}. Check Orders for the broker result.`
+        : `Paper close request: ${result.result.execution?.closeStatus ?? 'submitted'}. Check Orders for the broker result.`;
     } catch (e) { error = e.message; }
     finally { busy = false; }
   }
@@ -72,7 +84,8 @@
     <button class="button secondary" type="submit" disabled={busy}>{busy ? 'Checking…' : 'Save assessment'}</button>
     <button class="button secondary" type="button" onclick={refresh} disabled={loading} aria-label="Refresh assessments">Refresh</button>
   </form>
-  <p class="caption guardrail">Research only · paper proposals are capped at two active tickers and $1,000 each · approving records your review and does not send an order.</p>
+  <p class="caption guardrail">Assessments are read only. Paper proposals are capped at two active tickers and $1,000 each. Review approval never places an order.</p>
+  <p class="caption gate-status">{#if !acceptance?.verified}Paper order path locked: {acceptance?.reason ?? 'checking acceptance status'}.{:else if agent?.execution === 'disabled'}Paper buy/close acceptance passed. Enable NEWS_PAPER_EXECUTION_ENABLED in .env and restart before submitting reviewed proposals.{:else}Paper order path available for reviewed proposals; each buy and close needs a separate click and passes the risk engine.{/if}</p>
   {#if error}<p class="notice error" role="alert">{error}</p>{/if}
   {#if message}<p class="notice success" role="status">{message}</p>{/if}
   {#if rows.length}
@@ -91,6 +104,13 @@
               {#if row.reviewStatus === 'unreviewed' && new Date(row.proposal.expiresAt).getTime() > Date.now()}
                 <div><button onclick={() => review(row, 'approved')} disabled={busy}>Approve review</button><button onclick={() => review(row, 'rejected')} disabled={busy}>Reject</button></div>
               {:else if row.reviewStatus === 'unreviewed'}<em>Expired</em>{/if}
+              {#if row.reviewStatus === 'approved' && !row.execution && new Date(row.proposal.expiresAt).getTime() > Date.now() && acceptance?.verified && agent?.execution === 'gated'}
+                <div><button onclick={() => paperAction(row, 'submit')} disabled={busy}>Submit paper buy</button></div>
+              {/if}
+              {#if row.execution?.signalId}<span>Buy request: {row.execution.status}{#if row.execution.closeSignalId} · Close request: {row.execution.closeStatus}{/if}</span>{/if}
+              {#if row.execution?.signalId && (!row.execution?.closeSignalId || ['risk_rejected', 'held', 'error'].includes(row.execution?.closeStatus)) && !['risk_rejected', 'held', 'not_submitted'].includes(row.execution.status)}
+                <div><button onclick={() => paperAction(row, 'close')} disabled={busy}>Close paper position</button></div>
+              {/if}
             </div>
           {/if}
           <details><summary>Evidence and timestamps</summary>

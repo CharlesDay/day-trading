@@ -13,6 +13,7 @@ import { equityDescriptor, createEquityBacktestService } from '../strategy/equit
 import { sweepDescriptor, createEquitySweepService } from '../strategy/equity-sweep.js';
 import { createNewsService } from '../news/service.js';
 import { createNewsIntelligence } from '../news/intelligence.js';
+import { createPaperAcceptance } from '../acceptance/paper.js';
 function fail(message, status = 400) { const e = new Error(message); e.statusCode = status; throw e; }
 function backtestRecord(row) {
   return { id: row.id, mode: row.mode, strategyId: row.strategy_id, strategyVersion: row.strategy_version,
@@ -23,7 +24,7 @@ function assessmentRecord(row) {
   return { id: row.id, mode: row.mode, symbol: row.symbol, version: row.version,
     assessedAt: row.assessed_at, price: Number(row.price), evidence: row.evidence,
     assessment: row.assessment, proposal: row.proposal, reviewStatus: row.review_status,
-    reviewedAt: row.reviewed_at, outcomes: row.outcomes };
+    reviewedAt: row.reviewed_at, outcomes: row.outcomes, execution: row.execution };
 }
 async function jsonBody(req) {
   if (req.headers['content-type']?.split(';')[0] !== 'application/json') fail('Content-Type must be application/json', 415);
@@ -41,7 +42,8 @@ export function createServer({ engine, store, broker, liveView = null, paperView
   const sweepResearch = equitySweep ?? createEquitySweepService({ broker });
   const news = createNewsService({ broker, logger });
   news.start();
-  const intelligence = createNewsIntelligence({ broker, news, store, engine, config, logger });
+  const acceptance = createPaperAcceptance({ engine, store, broker, config });
+  const intelligence = createNewsIntelligence({ broker, news, store, engine, config, acceptance, logger });
   if (autoObserveNews) intelligence.start();
   const dashboard = createDashboard({ engine, store, broker, config, streams });
   const server = http.createServer(async (req, res) => {
@@ -84,8 +86,10 @@ export function createServer({ engine, store, broker, liveView = null, paperView
         if (path === '/news/assessments') {
           const symbol = (url.searchParams.get('symbol') ?? '').trim().toUpperCase();
           const limit = Number(url.searchParams.get('limit') ?? 30);
-          return reply(200, { agent: intelligence.status(), assessments: (await intelligence.list({ symbol, limit })).map(assessmentRecord) });
+          return reply(200, { agent: intelligence.status(), acceptance: await acceptance.status(),
+            assessments: (await intelligence.list({ symbol, limit })).map(assessmentRecord) });
         }
+        if (path === '/paper/acceptance') return reply(200, { acceptance: await acceptance.status() });
         const result = await engine.run(async () => {
           if (path === '/strategy/equity/sweeps') {
             const limit = Number(url.searchParams.get('limit') ?? 20); const offset = Number(url.searchParams.get('offset') ?? 0);
@@ -192,9 +196,16 @@ export function createServer({ engine, store, broker, liveView = null, paperView
       if (!body || Array.isArray(body) || typeof body !== 'object') fail('JSON object required');
       if (config.mode !== 'paper' && !['/trading/stop', '/trading/kill-switch', '/trading/environment', '/strategy/backtest', '/strategy/equity/backtest', '/strategy/equity/sweep', '/news/assessments'].includes(path)) fail('Live operations unavailable in Phase 1', 403);
       let data;
-      if (path === '/news/assessments') data = assessmentRecord(await intelligence.assess(body.symbol));
+      if (path === '/paper/acceptance/record') data = await acceptance.record(body);
+      else if (path === '/news/assessments') data = assessmentRecord(await intelligence.assess(body.symbol));
       else if (/^\/news\/assessments\/[0-9a-f-]{36}\/review$/i.test(path)) {
         data = assessmentRecord(await intelligence.review(path.split('/')[3], body.decision));
+      }
+      else if (/^\/news\/assessments\/[0-9a-f-]{36}\/submit$/i.test(path)) {
+        data = assessmentRecord(await intelligence.submitApproved(path.split('/')[3]));
+      }
+      else if (/^\/news\/assessments\/[0-9a-f-]{36}\/close$/i.test(path)) {
+        data = assessmentRecord(await intelligence.closePosition(path.split('/')[3]));
       }
       else if (path === '/strategy/runner') {
         if (!runner) fail('Parameter runner is unavailable', 503);
@@ -270,10 +281,10 @@ export function createServer({ engine, store, broker, liveView = null, paperView
   return server;
 }
 export function openapi() {
-  const reads = ['/settings', '/strategy/runner', '/strategy/backtest/config', '/strategy/backtests', '/strategy/backtests/{id}', '/strategy/equity/config', '/strategy/equity/backtests', '/strategy/equity/backtests/{id}', '/strategy/equity/sweep/config', '/strategy/equity/sweeps', '/strategy/equity/sweeps/{id}', '/news', '/news/movers', '/news/watchlist', '/news/assessments', '/paper/overview', '/live/overview', '/dashboard', '/journal', '/health', '/ready', '/status', '/account', '/positions', '/orders', '/trades', '/signals', '/strategies',
+  const reads = ['/settings', '/strategy/runner', '/strategy/backtest/config', '/strategy/backtests', '/strategy/backtests/{id}', '/strategy/equity/config', '/strategy/equity/backtests', '/strategy/equity/backtests/{id}', '/strategy/equity/sweep/config', '/strategy/equity/sweeps', '/strategy/equity/sweeps/{id}', '/news', '/news/movers', '/news/watchlist', '/news/assessments', '/paper/acceptance', '/paper/overview', '/live/overview', '/dashboard', '/journal', '/health', '/ready', '/status', '/account', '/positions', '/orders', '/trades', '/signals', '/strategies',
     '/performance', '/risk/status', '/clock', '/calendar', '/market/latest', '/market/bars', '/broker/orders',
     '/audit/decisions', '/audit/risk', '/audit/order-events', '/audit/events', '/audit/snapshots', '/audit/sessions'];
-  const writes = ['/strategy/runner', '/strategy/backtest', '/strategy/equity/backtest', '/strategy/equity/sweep', '/news/assessments', '/news/assessments/{id}/review', '/trading/environment', '/settings', '/trading/start', '/trading/stop', '/trading/kill-switch', '/test/signals', '/positions/close', '/orders/cancel', '/reconcile'];
+  const writes = ['/strategy/runner', '/strategy/backtest', '/strategy/equity/backtest', '/strategy/equity/sweep', '/news/assessments', '/news/assessments/{id}/review', '/news/assessments/{id}/submit', '/news/assessments/{id}/close', '/paper/acceptance/record', '/trading/environment', '/settings', '/trading/start', '/trading/stop', '/trading/kill-switch', '/test/signals', '/positions/close', '/orders/cancel', '/reconcile'];
   return { openapi: '3.1.0', info: { title: 'Local paper trading management API', version: '0.1.0' },
     servers: [{ url: 'http://127.0.0.1:3000' }],
     paths: Object.fromEntries([...reads.map(p => [p, { get: { responses: { 200: { description: 'Operational response including active mode' }, 503: { description: 'Dependency unavailable' } } } }]),

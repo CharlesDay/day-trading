@@ -43,6 +43,15 @@ test('live account view is unconfigured without keys and no live mutation route 
   assert.notEqual(post.status, 200);
 });
 
+test('news proposal paper submission is locked by default', async t => {
+  const f = await api(t);
+  const response = await fetch(`${f.url}/api/news/assessments/00000000-0000-4000-8000-000000000010/submit`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Local-Action': 'confirm' }, body: '{}',
+  });
+  assert.equal(response.status, 403);
+  assert.equal(f.broker.submissions, 0);
+});
+
 test('settings are validated, persisted as pending and stop paper entries', async t => {
   const f = await api(t);
   const headers = { 'Content-Type': 'application/json', 'X-Local-Action': 'confirm' };
