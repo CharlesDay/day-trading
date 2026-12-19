@@ -9,6 +9,7 @@
   import ParameterRunner from '../lib/ParameterRunner.svelte';
   import ChatBubble from '../lib/ChatBubble.svelte';
   import AllocationPanel from '../lib/AllocationPanel.svelte';
+  import PaperReadiness from '../lib/PaperReadiness.svelte';
   import { fixedRiskProjection } from '../lib/r-projection.js';
   import { money, signedMoney, number, time, shortTime, human, tone, terminal, orderData } from '../lib/format.js';
   import { api, exportCsv } from '../lib/api.js';
@@ -426,6 +427,7 @@
         {/if}
 
         {#if tab === 'overview'}
+          <PaperReadiness/>
           <div class="overview-grid">
             <section class="panel chart-panel"><EquityChart history={data.accountHistory}/></section>
             <section class="panel session-panel"><div class="panel-heading"><h2 class="inline-heading">Trading session<HelpTip text={help.marketStatus}/></h2><span class="badge" class:amber={!marketOpen} class:green={marketOpen}>{data.clock ? marketOpen ? 'MARKET OPEN' : 'MARKET CLOSED' : 'UNAVAILABLE'}</span></div>

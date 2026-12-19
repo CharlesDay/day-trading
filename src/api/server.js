@@ -14,6 +14,7 @@ import { sweepDescriptor, createEquitySweepService } from '../strategy/equity-sw
 import { createNewsService } from '../news/service.js';
 import { createNewsIntelligence } from '../news/intelligence.js';
 import { createPaperAcceptance } from '../acceptance/paper.js';
+import { buildPaperReadiness } from '../operations/paper-readiness.js';
 import { createSiteAssistant } from '../assistant/chat.js';
 import { createChatGptAuth } from '../assistant/chatgpt-auth.js';
 function fail(message, status = 400) { const e = new Error(message); e.statusCode = status; throw e; }
@@ -103,6 +104,19 @@ export function createServer({ engine, store, broker, liveView = null, paperView
             assessments: (await intelligence.list({ symbol, limit })).map(assessmentRecord) });
         }
         if (path === '/paper/acceptance') return reply(200, { acceptance: await acceptance.status() });
+        if (path === '/paper/readiness') {
+          const current = await engine.run(async () => {
+            const state = await store.state();
+            const runnerStatus = runner ? await runner.status() : null;
+            return { state, acceptance: runnerStatus?.paperAcceptance ?? await acceptance.current(),
+              runner: runnerStatus, unresolvedCount: (await store.unresolved()).length };
+          });
+          let clock = null;
+          if (config.key) { try { clock = await broker.clock(); } catch { /* Report clock unavailable. */ } }
+          return reply(200, { readiness: buildPaperReadiness({ mode: config.mode, config, ...current,
+            reconciled: engine.reconciled, lastReconciledAt: engine.lastReconciledAt,
+            clock, streams: streams.status() }) });
+        }
         const result = await engine.run(async () => {
           if (path === '/strategy/equity/sweeps') {
             const limit = Number(url.searchParams.get('limit') ?? 20); const offset = Number(url.searchParams.get('offset') ?? 0);
@@ -303,7 +317,7 @@ export function createServer({ engine, store, broker, liveView = null, paperView
   return server;
 }
 export function openapi() {
-  const reads = ['/settings', '/strategy/runner', '/strategy/backtest/config', '/strategy/backtests', '/strategy/backtests/{id}', '/strategy/equity/config', '/strategy/equity/backtests', '/strategy/equity/backtests/{id}', '/strategy/equity/sweep/config', '/strategy/equity/sweeps', '/strategy/equity/sweeps/{id}', '/news', '/news/movers', '/news/watchlist', '/news/assessments', '/assistant/status', '/paper/acceptance', '/paper/overview', '/live/overview', '/dashboard', '/journal', '/health', '/ready', '/status', '/account', '/positions', '/orders', '/trades', '/signals', '/strategies',
+  const reads = ['/settings', '/strategy/runner', '/strategy/backtest/config', '/strategy/backtests', '/strategy/backtests/{id}', '/strategy/equity/config', '/strategy/equity/backtests', '/strategy/equity/backtests/{id}', '/strategy/equity/sweep/config', '/strategy/equity/sweeps', '/strategy/equity/sweeps/{id}', '/news', '/news/movers', '/news/watchlist', '/news/assessments', '/assistant/status', '/paper/acceptance', '/paper/readiness', '/paper/overview', '/live/overview', '/dashboard', '/journal', '/health', '/ready', '/status', '/account', '/positions', '/orders', '/trades', '/signals', '/strategies',
     '/performance', '/risk/status', '/clock', '/calendar', '/market/latest', '/market/bars', '/broker/orders',
     '/audit/decisions', '/audit/risk', '/audit/order-events', '/audit/events', '/audit/snapshots', '/audit/sessions'];
   const writes = ['/strategy/runner', '/strategy/backtest', '/strategy/equity/backtest', '/strategy/equity/sweep', '/news/assessments', '/news/assessments/{id}/analyze', '/news/assessments/{id}/review', '/news/assessments/{id}/submit', '/news/assessments/{id}/close', '/assistant/chat', '/assistant/chatgpt/connect', '/assistant/chatgpt/disconnect', '/assistant/provider', '/orders/preview', '/paper/acceptance/record', '/trading/environment', '/settings', '/trading/start', '/trading/stop', '/trading/kill-switch', '/test/signals', '/positions/close', '/orders/cancel', '/reconcile'];

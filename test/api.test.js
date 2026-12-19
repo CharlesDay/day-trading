@@ -71,6 +71,16 @@ test('news assessment API includes an all-history scorecard', async t => {
   assert.equal(body.scorecard.horizons['1d'].accuracyPct, null);
   assert.deepEqual(body.assessments, []);
 });
+test('paper readiness is read only and reports setup blockers', async t => {
+  const f = await api(t);
+  const response = await fetch(`${f.url}/api/paper/readiness`);
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.readiness.runner.status, 'setup_needed');
+  assert.equal(body.readiness.runner.checks.find(item => item.id === 'credentials').passed, false);
+  assert.equal(f.broker.submissions, 0);
+  assert.equal((await fetch(`${f.url}/openapi.json`).then(r => r.json())).paths['/paper/readiness'].get !== undefined, true);
+});
 
 test('chat status and read-only chat endpoint do not submit broker orders', async t => {
   const f = await api(t, { assistant: {

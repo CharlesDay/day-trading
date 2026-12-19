@@ -24,6 +24,7 @@ All mutations require `Content-Type: application/json`, `X-Local-Action: confirm
 | `/market/latest?symbol=QQQ` | Latest trade with timestamp and configured feed |
 | `/market/bars?symbol=QQQ&start=2026-12-01&end=2026-12-02` | Historical bars and `nextPageToken`; use `pageToken` to continue |
 | `/news/assessments` | Saved news assessments, outcomes, all-history directional scorecard, optional AI research, and observer status |
+| `/paper/readiness` | Read-only runner and news paper execution prerequisites, blockers, and next actions |
 | `/assistant/status` | Whether read-only AI chat is configured and its available capabilities |
 | `/broker/orders?status=all` | Broker history page (max 500); `status=open/closed/all`, optional `until` |
 | `/audit/decisions`, `/audit/risk` | Saved decisions and risk checks/context |
