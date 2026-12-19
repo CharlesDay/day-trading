@@ -40,6 +40,8 @@ The **Runner parameter search** panel compares 49 short/long average pairs (`3,4
 
 Training return alone determines rank; later results do not change it. Each period begins with the same starting cash, so these are separate simulations rather than one continuous account. A leader is never applied to the runner automatically. Repeatedly adjusting the search after viewing the holdout can still overfit. Saved results include the exact dataset hash, split, grid, candidate metrics and the leading holdout trade ledger. The API exposes `/strategy/runner/sweep/config`, `POST /strategy/runner/sweep`, `/strategy/runner/sweeps`, and `/strategy/runner/sweeps/:id`.
 
+New searches also replay the training leader and saved runner settings on that same holdout at the configured cost and at 5, 10 and 20 additional basis points of adverse slippage on each side. The dashboard shows their separate returns and completed-trade counts, and the leader's entry/exit ledger. This is a sensitivity check on already viewed data, not another independent holdout or a model of actual Alpaca fills. Older searches do not have the sensitivity table but retain their original trade ledger.
+
 ## Walk-forward validation
 
 The **Runner walk-forward validation** panel requires 25–31 calendar days and at least 19 sessions with regular-session minute bars. It repeats the fixed 49-pair search across three expanding training windows. Each fold selects a qualifying leader using its earlier data only, then evaluates that leader and the unchanged saved settings on the next distinct holdout. An earlier holdout can become training data for a later fold, as it would in a chronological research process; future bars never influence their own fold's selection.

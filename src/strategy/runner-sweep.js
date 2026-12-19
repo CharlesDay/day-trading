@@ -3,7 +3,7 @@ import { simulateRunnerReplay } from './runner-replay.js';
 import { loadRunnerMinuteDataset, validateReplayValues } from './runner-replay-service.js';
 import { regularRunnerBars } from './runner-session.js';
 
-export const runnerSweepDescriptor = Object.freeze({ id: 'parameter-sma-intraday-search', version: '1.1.0',
+export const runnerSweepDescriptor = Object.freeze({ id: 'parameter-sma-intraday-search', version: '1.2.0',
   purpose: 'Training-only parameter ranking with a later untouched holdout; research only' });
 export const SHORT_WINDOWS = Object.freeze([3, 4, 5, 6, 8, 10, 12]);
 export const LONG_WINDOWS = Object.freeze([15, 18, 21, 25, 30, 36, 45]);
@@ -56,6 +56,15 @@ export function searchRunnerParameters(bars, savedValues, model, calendar = null
   const winner = leaders[0] ?? null;
   const winningReplay = winner ? simulateRunnerReplay(split.validation,
     { ...values, shortWindow: winner.shortWindow, longWindow: winner.longWindow }, model, calendar) : null;
+  const costSensitivity = winner ? [0, 5, 10, 20].map(additionalSlippageBps => {
+    if (additionalSlippageBps === 0) return { additionalSlippageBps, slippageBps: Number(model.slippageBps),
+      leader: winner.validation, savedSettings: runnerSummarySnapshot(baselineValidation.summary) };
+    const stressedModel = { ...model, slippageBps: Number(model.slippageBps) + additionalSlippageBps };
+    const leaderValues = { ...values, shortWindow: winner.shortWindow, longWindow: winner.longWindow };
+    return { additionalSlippageBps, slippageBps: stressedModel.slippageBps,
+      leader: runnerSummarySnapshot(simulateRunnerReplay(split.validation, leaderValues, stressedModel, calendar).summary),
+      savedSettings: runnerSummarySnapshot(simulateRunnerReplay(split.validation, values, stressedModel, calendar).summary) };
+  }) : [];
   return { split: { sessions: split.sessions.length, trainingSessions: split.sessions.indexOf(split.firstValidationDay),
     validationSessions: split.sessions.length - split.sessions.indexOf(split.firstValidationDay),
     trainingThrough: split.lastTrainingDay, validationFrom: split.firstValidationDay,
@@ -66,8 +75,8 @@ export function searchRunnerParameters(bars, savedValues, model, calendar = null
       training: runnerSummarySnapshot(baselineTraining.summary), validation: runnerSummarySnapshot(baselineValidation.summary) },
     candidates, leader: winner ? { shortWindow: winner.shortWindow, longWindow: winner.longWindow,
       training: winner.training, validation: winner.validation } : null,
-    trades: winningReplay?.trades ?? [], curve: winningReplay?.curve ?? [],
-    methodology: '49 fixed short/long window combinations are ranked only on earlier sessions by modeled training return; at least three completed training trades are required. The ten eligible training leaders are then evaluated on later sessions. The saved runner settings are evaluated on both periods as a baseline. Validation results never affect ranking. Each period starts from the same cash balance; the split is not a continuous account simulation. No broker risk, spread, partial fills, dividends, corporate actions or market impact are modeled. Research only; no orders.' };
+    trades: winningReplay?.trades ?? [], curve: winningReplay?.curve ?? [], costSensitivity,
+    methodology: '49 fixed short/long window combinations are ranked only on earlier sessions by modeled training return; at least three completed training trades are required. The ten eligible training leaders are then evaluated on later sessions. The saved runner settings are evaluated on both periods as a baseline. Validation results never affect ranking. The leader and saved settings are also rerun on the same holdout at configured slippage plus 5, 10 and 20 basis points; this stress display does not affect ranking. Each period starts from the same cash balance; the split is not a continuous account simulation. No broker risk, spread, partial fills, dividends, corporate actions or market impact are modeled. Research only; no orders.' };
 }
 
 export function createRunnerSweepService({ broker, feed, now = () => Date.now() }) {

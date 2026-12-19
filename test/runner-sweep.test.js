@@ -34,6 +34,10 @@ test('runner search ranks on training only and keeps later sessions separate', (
     [changedLater.leader.shortWindow, changedLater.leader.longWindow]);
   assert.notDeepEqual(first.leader.validation, changedLater.leader.validation);
   assert.ok(first.candidates.filter(item => item.validation).length <= 10);
+  assert.deepEqual(first.costSensitivity.map(item => item.additionalSlippageBps), [0, 5, 10, 20]);
+  assert.deepEqual(first.costSensitivity[0].leader, first.leader.validation);
+  assert.deepEqual(first.costSensitivity[0].savedSettings, first.savedSettings.validation);
+  assert.ok(first.costSensitivity.at(-1).leader.endingEquity <= first.costSensitivity[0].leader.endingEquity);
 });
 
 test('runner search loads historical minute data once and bounds its date range', async () => {
