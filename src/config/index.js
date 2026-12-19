@@ -53,6 +53,7 @@ export function loadConfig(env = process.env) {
   const port = positive(env, 'PORT', 3000);
   if (!Number.isInteger(port) || port > 65535) throw new Error('Invalid PORT');
   return Object.freeze({ mode, key, secret, paperStrategyEnabled, newsPaperExecutionEnabled,
+    openaiKey: env.OPENAI_API_KEY?.trim() || null,
     liveView: liveViewKey ? { key: liveViewKey, secret: liveViewSecret } : null, risk, symbols: [...new Set(symbols)], feed, timeframe, host, port,
     databaseUrl: env.DATABASE_URL ?? 'postgres://trading:local_only@localhost:5432/trading',
     reconcileIntervalMs: positive(env, 'RECONCILE_INTERVAL_MS', 15000),

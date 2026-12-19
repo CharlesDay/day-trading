@@ -1,6 +1,6 @@
 # Nasdaq paper trading platform
 
-A single-repository JavaScript/Node.js modular monolith for controlled, auditable Alpaca paper trading and local strategy research. PostgreSQL is the only supporting service. No production strategy, AI, cloud infrastructure, or authentication is included. The local dashboard is built with SvelteKit and Tailwind.
+A single-repository JavaScript/Node.js modular monolith for controlled, auditable Alpaca paper trading and local strategy research. PostgreSQL is the only supporting service. The news page offers optional, on-demand AI research on saved evidence; it cannot submit orders or alter rule verdicts. No cloud infrastructure or authentication is included. The local dashboard is built with SvelteKit and Tailwind.
 
 **Paper brokerage connectivity is working. The buy/close acceptance round trip is pending market hours. Live order controls are deliberately unavailable.**
 

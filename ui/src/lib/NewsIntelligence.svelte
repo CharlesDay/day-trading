@@ -16,6 +16,7 @@
   function when(value) {
     return value ? new Date(value).toLocaleString('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—';
   }
+  function articleUrl(row, id) { return row.evidence.stories?.find(story => String(story.id) === id)?.url; }
   async function refresh() {
     loading = true;
     try {
@@ -49,6 +50,15 @@
     } catch (e) { error = e.message; }
     finally { busy = false; }
   }
+  async function analyze(row) {
+    busy = true; error = ''; message = '';
+    try {
+      const result = await api(`/news/assessments/${row.id}/analyze`, {});
+      rows = rows.map(item => item.id === row.id ? result.result : item);
+      message = `${row.symbol} AI research saved. No order was placed.`;
+    } catch (e) { error = e.message; }
+    finally { busy = false; }
+  }
   async function paperAction(row, action) {
     busy = true; error = ''; message = '';
     try {
@@ -74,6 +84,7 @@
       <p class="caption">Checks timestamped Alpaca headlines against completed daily bars. Watches {agent?.symbols?.join(', ') || 'configured symbols'} every 2 hours{agent?.eventDriven ? ' and reassesses when a new headline arrives' : ''}.</p>
       {#if agent?.lastNewsEventAt}<p class="caption">Last headline-triggered assessment: {when(agent.lastNewsEventAt)}.</p>{/if}
       {#if agent?.lastNewsEventError}<p class="notice error">Headline assessment retrying: {agent.lastNewsEventError}</p>{/if}
+      <p class="caption">AI research: {agent?.aiResearchAvailable ? `available on demand with ${agent.aiModel}` : 'add OPENAI_API_KEY to .env and restart to enable'}. Clicking Analyze sends saved headlines and trend metrics to OpenAI and may incur API charges. It cannot change rule verdicts or place orders.</p>
       <p class="caption">A 1 day outcome uses the next trading day's close after the assessment. The worker checks hourly and retries each pending assessment at most once every 6 hours. Weekends and market holidays do not count.</p>
     </div>
     <div class="stats">
@@ -102,6 +113,17 @@
           <p class="reason">{row.assessment.reason}</p>
           {#if row.assessment.proposalGate}<p class="gate">No proposal: {row.assessment.proposalGate}</p>{/if}
           <div class="metrics"><span>Price <b>${row.price.toFixed(2)}</b></span><span>20 day <b>{row.evidence.sma20?.toFixed(2) ?? '—'}</b></span><span>50 day <b>{row.evidence.sma50?.toFixed(2) ?? '—'}</b></span><span>5 day <b>{row.evidence.fiveDayChangePct?.toFixed(2) ?? '—'}%</b></span><span>Headlines <b>{row.evidence.positiveHeadlines} + / {row.evidence.negativeHeadlines} −</b></span></div>
+          {#if row.aiAnalysis}
+            <div class="ai-card">
+              <div class="ai-card-head"><strong>AI research · {row.aiAnalysis.sentiment}</strong><span>{row.aiAnalysis.model} · {when(row.aiAnalyzedAt)}</span></div>
+              <p>{row.aiAnalysis.summary}</p>
+              {#if row.aiAnalysis.events.length}<ul>{#each row.aiAnalysis.events as event}<li><strong>{event.materiality}</strong> · {event.summary}<small>{#each event.articleIds as id}{#if articleUrl(row, id)}<a href={articleUrl(row, id)} target="_blank" rel="noopener noreferrer">Article {id}</a>{:else}Article {id}{/if} {/each}</small></li>{/each}</ul>{/if}
+              {#if row.aiAnalysis.uncertainties.length}<p class="ai-uncertainty">Uncertain: {row.aiAnalysis.uncertainties.join(' · ')}</p>{/if}
+              <small>AI-generated research. Verify claims in the linked articles. The rule verdict and paper proposal above are unchanged.</small>
+            </div>
+          {:else if agent?.aiResearchAvailable && row.evidence.stories?.length}
+            <button class="button secondary ai-button" type="button" onclick={() => analyze(row)} disabled={busy}>Analyze saved evidence with AI</button>
+          {/if}
           {#if row.proposal}
             <div class="proposal"><span>Paper proposal: buy {row.proposal.qty} share{row.proposal.qty === 1 ? '' : 's'} · est. ${row.proposal.estimatedValue.toFixed(2)} · {row.reviewStatus}</span>
               {#if row.reviewStatus === 'unreviewed' && new Date(row.proposal.expiresAt).getTime() > Date.now()}
@@ -129,4 +151,14 @@
 
 <style>
   .intelligence{margin-bottom:18px}.intelligence-head{display:flex;justify-content:space-between;gap:22px;align-items:start}.eyebrow{font-size:10px;letter-spacing:.14em;font-weight:800;color:#7bc3ba;margin-bottom:8px}.dot{display:inline-block;width:6px;height:6px;background:#71d4a3;border-radius:50%;margin:0 3px 1px 8px}.intelligence h2{font-size:21px;margin:0 0 7px}.stats{display:flex;gap:10px}.stats div{min-width:90px;padding:12px 15px;border:1px solid #344952;border-radius:10px;background:#182932;text-align:center}.stats strong{display:block;font-size:19px;color:#e9f5f0}.stats span{font-size:10px;color:#93a9b0}.assess-form{display:flex;align-items:end;gap:8px;flex-wrap:wrap;margin-top:22px}.assess-form label{font-size:11px;color:#abc1c6}.assess-form input{width:95px;border:1px solid #40515a;border-radius:6px;background:#142028;color:#e8f0ef;padding:9px}.guardrail{margin:12px 0 0;color:#aabdc2}.notice{font-size:12px;margin:12px 0}.notice.error{color:#ffadb1}.notice.success{color:#7bdbaa}.assessment-list{margin-top:18px}.assessment{border-top:1px solid #344650;padding:17px 0}.assessment-top{display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap}.assessment-top>div{display:flex;gap:10px;align-items:center}.ticker{font-size:15px;color:#ecf5f2}.verdict{font-size:10px;text-transform:uppercase;letter-spacing:.06em;border-radius:999px;padding:4px 8px;background:#35444b;color:#b5c9ca}.verdict.bullish{background:#1d473b;color:#86e3b6}.verdict.bearish{background:#4c3037;color:#ffadb1}.date,.outcome{font-size:11px;color:#92a8af}.outcome b{margin-left:4px}.up{color:#78dca9}.down{color:#f59a9d}.reason{font-size:12px;color:#bdced0;margin:9px 0}.gate{font-size:11px;color:#d9b987;margin:6px 0}.metrics{display:flex;flex-wrap:wrap;gap:5px 17px;font-size:11px;color:#8fa5ad}.metrics b{font-weight:600;color:#d6e4e3}.proposal{display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap;margin-top:12px;padding:10px 12px;border:1px solid #4b684f;border-radius:8px;background:#1d322d;color:#d7e7dc;font-size:11px}.proposal div{display:flex;gap:6px}.proposal button{border:1px solid #6b8a71;background:#294839;color:#e7f6e9;border-radius:5px;padding:5px 8px;cursor:pointer}.proposal button:disabled{opacity:.5;cursor:default}.proposal em{color:#adbfba}details{margin-top:12px;font-size:11px;color:#9cb2b8}summary{cursor:pointer;color:#9bd4cf}.evidence-meta{margin:10px 0}ul{margin:8px 0 0;padding-left:18px}li{margin-bottom:8px;line-height:1.45}li a{color:#d4eeeb}details p{margin:9px 0}@media(max-width:700px){.intelligence-head{display:block}.stats{margin-top:15px}.stats div{flex:1}}
+  .ai-button{margin-top:12px}
+  .ai-card{margin-top:13px;padding:14px;border:1px solid #45666a;border-radius:10px;background:#162b31;color:#dce9e8;font-size:12px}
+  .ai-card-head{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;color:#92d8cd}
+  .ai-card-head span,.ai-card small{color:#9eb8bd}
+  .ai-card p{margin:10px 0;line-height:1.5}
+  .ai-card ul{margin:8px 0;padding-left:20px}
+  .ai-card li{margin:8px 0;line-height:1.5}
+  .ai-card li small{display:block;margin-top:3px}
+  .ai-card a{color:#9bd4cf;margin-right:8px}
+  .ai-card .ai-uncertainty{color:#d9bc8d}
 </style>

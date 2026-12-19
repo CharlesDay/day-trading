@@ -23,6 +23,7 @@ All mutations require `Content-Type: application/json`, `X-Local-Action: confirm
 | `/calendar?start=2026-12-01&end=2026-12-31` | Trading sessions, holidays and early-close times from Alpaca |
 | `/market/latest?symbol=QQQ` | Latest trade with timestamp and configured feed |
 | `/market/bars?symbol=QQQ&start=2026-12-01&end=2026-12-02` | Historical bars and `nextPageToken`; use `pageToken` to continue |
+| `/news/assessments` | Saved news assessments, outcomes, optional AI research, and observer status |
 | `/broker/orders?status=all` | Broker history page (max 500); `status=open/closed/all`, optional `until` |
 | `/audit/decisions`, `/audit/risk` | Saved decisions and risk checks/context |
 | `/audit/order-events`, `/audit/events` | Order transitions, controls, stream events and errors |
@@ -41,6 +42,7 @@ Local collection endpoints accept `limit` (1–500, default 100) and `offset` (d
 | `/orders/cancel` | `{"orderId":"broker UUID"}`; explicit cancel followed by reconciliation |
 | `/reconcile` | `{}`; refresh orders, fill activities and portfolio snapshots |
 | `/strategy/backtest` | `{"values":{...},"checks":false}`; validate, replay, and save the completed test in PostgreSQL |
+| `/news/assessments/:uuid/analyze` | `{}`; optional on-demand AI research of saved headlines, requiring `OPENAI_API_KEY` in `.env`; never submits orders |
 
 Successful backtests are saved automatically. Each record includes the active paper/live environment label, strategy ID and version, all validated parameters, dataset metadata and SHA-256, metrics, comparison runs, optional robustness checks, and the full trade ledger. Invalid or interrupted tests are not saved as completed runs. History is immutable through the API: there are no update or delete routes.
 

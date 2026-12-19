@@ -24,7 +24,8 @@ function assessmentRecord(row) {
   return { id: row.id, mode: row.mode, symbol: row.symbol, version: row.version,
     assessedAt: row.assessed_at, price: Number(row.price), evidence: row.evidence,
     assessment: row.assessment, proposal: row.proposal, reviewStatus: row.review_status,
-    reviewedAt: row.reviewed_at, outcomes: row.outcomes, execution: row.execution };
+    reviewedAt: row.reviewed_at, outcomes: row.outcomes, execution: row.execution,
+    aiAnalysis: row.ai_analysis, aiAnalyzedAt: row.ai_analyzed_at };
 }
 async function jsonBody(req) {
   if (req.headers['content-type']?.split(';')[0] !== 'application/json') fail('Content-Type must be application/json', 415);
@@ -194,10 +195,14 @@ export function createServer({ engine, store, broker, liveView = null, paperView
       if (req.headers['x-local-action'] !== 'confirm') fail('Sensitive operations require X-Local-Action: confirm', 403);
       const body = await jsonBody(req);
       if (!body || Array.isArray(body) || typeof body !== 'object') fail('JSON object required');
-      if (config.mode !== 'paper' && !['/trading/stop', '/trading/kill-switch', '/trading/environment', '/strategy/backtest', '/strategy/equity/backtest', '/strategy/equity/sweep', '/news/assessments'].includes(path)) fail('Live operations unavailable in Phase 1', 403);
+      if (config.mode !== 'paper' && !['/trading/stop', '/trading/kill-switch', '/trading/environment', '/strategy/backtest', '/strategy/equity/backtest', '/strategy/equity/sweep', '/news/assessments'].includes(path) &&
+        !/^\/news\/assessments\/[0-9a-f-]{36}\/analyze$/i.test(path)) fail('Live operations unavailable in Phase 1', 403);
       let data;
       if (path === '/paper/acceptance/record') data = await acceptance.record(body);
       else if (path === '/news/assessments') data = assessmentRecord(await intelligence.assess(body.symbol));
+      else if (/^\/news\/assessments\/[0-9a-f-]{36}\/analyze$/i.test(path)) {
+        data = assessmentRecord(await intelligence.analyze(path.split('/')[3]));
+      }
       else if (/^\/news\/assessments\/[0-9a-f-]{36}\/review$/i.test(path)) {
         data = assessmentRecord(await intelligence.review(path.split('/')[3], body.decision));
       }
@@ -284,7 +289,7 @@ export function openapi() {
   const reads = ['/settings', '/strategy/runner', '/strategy/backtest/config', '/strategy/backtests', '/strategy/backtests/{id}', '/strategy/equity/config', '/strategy/equity/backtests', '/strategy/equity/backtests/{id}', '/strategy/equity/sweep/config', '/strategy/equity/sweeps', '/strategy/equity/sweeps/{id}', '/news', '/news/movers', '/news/watchlist', '/news/assessments', '/paper/acceptance', '/paper/overview', '/live/overview', '/dashboard', '/journal', '/health', '/ready', '/status', '/account', '/positions', '/orders', '/trades', '/signals', '/strategies',
     '/performance', '/risk/status', '/clock', '/calendar', '/market/latest', '/market/bars', '/broker/orders',
     '/audit/decisions', '/audit/risk', '/audit/order-events', '/audit/events', '/audit/snapshots', '/audit/sessions'];
-  const writes = ['/strategy/runner', '/strategy/backtest', '/strategy/equity/backtest', '/strategy/equity/sweep', '/news/assessments', '/news/assessments/{id}/review', '/news/assessments/{id}/submit', '/news/assessments/{id}/close', '/paper/acceptance/record', '/trading/environment', '/settings', '/trading/start', '/trading/stop', '/trading/kill-switch', '/test/signals', '/positions/close', '/orders/cancel', '/reconcile'];
+  const writes = ['/strategy/runner', '/strategy/backtest', '/strategy/equity/backtest', '/strategy/equity/sweep', '/news/assessments', '/news/assessments/{id}/analyze', '/news/assessments/{id}/review', '/news/assessments/{id}/submit', '/news/assessments/{id}/close', '/paper/acceptance/record', '/trading/environment', '/settings', '/trading/start', '/trading/stop', '/trading/kill-switch', '/test/signals', '/positions/close', '/orders/cancel', '/reconcile'];
   return { openapi: '3.1.0', info: { title: 'Local paper trading management API', version: '0.1.0' },
     servers: [{ url: 'http://127.0.0.1:3000' }],
     paths: Object.fromEntries([...reads.map(p => [p, { get: { responses: { 200: { description: 'Operational response including active mode' }, 503: { description: 'Dependency unavailable' } } } }]),

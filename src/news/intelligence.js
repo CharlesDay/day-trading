@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { createAiNewsAnalyst } from './ai-analysis.js';
 
 export const NEWS_AGENT_VERSION = 'news-trend-1.0.0';
 const SYMBOL = /^[A-Z][A-Z0-9.]{0,9}$/;
@@ -89,7 +90,9 @@ export function outcomeFor(record, bars, now) {
   return outcomes;
 }
 
-export function createNewsIntelligence({ broker, news, store, engine, config, acceptance = null, now = () => Date.now(), logger = console }) {
+export function createNewsIntelligence({ broker, news, store, engine, config, acceptance = null, analyst = null, now = () => Date.now(), logger = console }) {
+  const ai = analyst ?? createAiNewsAnalyst({ apiKey: config.openaiKey });
+  const aiInFlight = new Map();
   let scanTimer;
   let outcomeTimer;
   let newsEventTimer;
@@ -105,6 +108,7 @@ export function createNewsIntelligence({ broker, news, store, engine, config, ac
   const service = {
     status() { return { observing: Boolean(scanTimer), symbols: config.symbols, lastScanAt, lastError,
       eventDriven: Boolean(unsubscribeNews), lastNewsEventAt, lastNewsEventError,
+      aiResearchAvailable: Boolean(config.openaiKey), aiModel: ai.model,
       execution: config.mode === 'paper' && config.newsPaperExecutionEnabled ? 'gated' : 'disabled',
       note: 'A reviewed proposal needs separate paper acceptance, an enabled paper execution setting, and an explicit submit action.' }; },
     async list({ symbol = '', limit = 30 } = {}) {
@@ -112,6 +116,28 @@ export function createNewsIntelligence({ broker, news, store, engine, config, ac
       if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new Error('Invalid assessment limit');
       return engine.run(async () => (await store.query(`SELECT * FROM news_assessments
         WHERE mode=$1 AND ($2::text='' OR symbol=$2) ORDER BY assessed_at DESC LIMIT $3`, [store.mode, symbol, limit])).rows);
+    },
+    async analyze(id) {
+      if (!/^[0-9a-f-]{36}$/i.test(id)) throw new Error('Invalid assessment ID');
+      if (!config.openaiKey) { const error = new Error('Add OPENAI_API_KEY to .env and restart to use AI research'); error.statusCode = 503; throw error; }
+      if (aiInFlight.has(id)) return aiInFlight.get(id);
+      if (aiInFlight.size) { const error = new Error('Another AI analysis is in progress'); error.statusCode = 429; throw error; }
+      const task = (async () => {
+        const row = await engine.run(async () => (await store.query('SELECT * FROM news_assessments WHERE id=$1 AND mode=$2',
+          [id, store.mode])).rows[0]);
+        if (!row) { const error = new Error('Assessment not found'); error.statusCode = 404; throw error; }
+        if (row.ai_analysis) return row;
+        const analysis = await ai.analyze(row);
+        return engine.run(() => store.transaction(async () => {
+          const saved = (await store.query(`UPDATE news_assessments SET ai_analysis=$3,ai_analyzed_at=now()
+            WHERE id=$1 AND mode=$2 AND ai_analysis IS NULL RETURNING *`, [id, store.mode, analysis])).rows[0];
+          if (saved) await store.event('news_ai_analysis', { id, symbol: row.symbol,
+            model: analysis.model, responseId: analysis.responseId, usage: analysis.usage });
+          return saved ?? (await store.query('SELECT * FROM news_assessments WHERE id=$1 AND mode=$2', [id, store.mode])).rows[0];
+        }));
+      })();
+      aiInFlight.set(id, task);
+      try { return await task; } finally { aiInFlight.delete(id); }
     },
     async assess(inputSymbol, source = 'manual', eventArticleIds = []) {
       const symbol = String(inputSymbol ?? '').trim().toUpperCase();
