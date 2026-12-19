@@ -75,12 +75,13 @@ export class AlpacaBroker {
     const { trade } = await this.request(`/v2/stocks/${encodeURIComponent(symbol)}/trades/latest?feed=${this.config.feed}`, { data: true });
     return { symbol, price: decimal(trade.p), timestamp: trade.t, feed: this.config.feed };
   }
-  async bars(symbol, { start, end, timeframe = this.config.timeframe, pageToken } = {}) {
-    const query = new URLSearchParams({ symbols: symbol, timeframe, feed: this.config.feed, adjustment: 'raw', limit: '1000',
+  async bars(symbol, { start, end, timeframe = this.config.timeframe, pageToken, feed = this.config.feed, adjustment = 'raw' } = {}) {
+    if (!['iex', 'sip'].includes(feed) || !['raw', 'split', 'all'].includes(adjustment)) throw new Error('Invalid historical feed or adjustment');
+    const query = new URLSearchParams({ symbols: symbol, timeframe, feed, adjustment, sort: 'asc', limit: '1000',
       ...(start ? { start } : {}), ...(end ? { end } : {}), ...(pageToken ? { page_token: pageToken } : {}) });
     const data = await this.request(`/v2/stocks/bars?${query}`, { data: true });
     return { bars: (data.bars?.[symbol] ?? []).map(b => ({ symbol, timestamp: b.t, open: decimal(b.o), high: decimal(b.h),
-      low: decimal(b.l), close: decimal(b.c), volume: decimal(b.v), timeframe, feed: this.config.feed })), nextPageToken: data.next_page_token };
+      low: decimal(b.l), close: decimal(b.c), volume: decimal(b.v), timeframe, feed })), nextPageToken: data.next_page_token };
   }
   async fills({ after, pageToken } = {}) {
     const query = new URLSearchParams({ activity_types: 'FILL', direction: 'asc', page_size: '100',

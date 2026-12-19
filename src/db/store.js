@@ -66,10 +66,10 @@ export class Store {
       VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id,mode,strategy_id,strategy_version,dataset,parameters,result,checks_requested,created_at`,
     [id, this.mode, run.strategyId, run.strategyVersion, run.dataset, run.parameters, run.result, run.checksRequested])).rows[0];
   }
-  async backtests(limit = 50, offset = 0) {
+  async backtests(limit = 50, offset = 0, strategyId = null) {
     return (await this.query(`SELECT id,mode,strategy_id,strategy_version,dataset,parameters,
-      result-'trades' AS result,checks_requested,created_at
-      FROM backtest_runs ORDER BY created_at DESC LIMIT $1 OFFSET $2`, [limit, offset])).rows;
+      result-'trades'-'curve' AS result,checks_requested,created_at
+      FROM backtest_runs WHERE ($3::text IS NULL OR strategy_id=$3) ORDER BY created_at DESC LIMIT $1 OFFSET $2`, [limit, offset, strategyId])).rows;
   }
   async backtest(id) {
     return (await this.query('SELECT * FROM backtest_runs WHERE id=$1', [id])).rows[0];

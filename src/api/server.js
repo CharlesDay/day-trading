@@ -9,6 +9,7 @@ import Decimal from 'decimal.js';
 import { chicagoTime } from '../time.js';
 import { descriptor } from '../strategy/controlled.js';
 import { backtestDescriptor, createBacktestService } from '../strategy/backtest-service.js';
+import { equityDescriptor, createEquityBacktestService } from '../strategy/equity-backtest-service.js';
 function fail(message, status = 400) { const e = new Error(message); e.statusCode = status; throw e; }
 function backtestRecord(row) {
   return { id: row.id, mode: row.mode, strategyId: row.strategy_id, strategyVersion: row.strategy_version,
@@ -26,7 +27,8 @@ async function jsonBody(req) {
   try { return JSON.parse(body || '{}'); } catch { fail('Invalid JSON'); }
 }
 export function createServer({ engine, store, broker, liveView = null, paperView = null, onRestart = () => {}, config, streams, logger,
-  backtest = createBacktestService() }) {
+  backtest = createBacktestService(), equityBacktest = null }) {
+  const equityResearch = equityBacktest ?? createEquityBacktestService({ broker });
   const dashboard = createDashboard({ engine, store, broker, config, streams });
   const server = http.createServer(async (req, res) => {
     const requestId = randomUUID();
@@ -46,17 +48,30 @@ export function createServer({ engine, store, broker, liveView = null, paperView
         if (path === '/health') return reply(200, { status: 'alive' });
         if (path === '/openapi.json') return reply(200, openapi());
         if (path === '/strategy/backtest/config') return reply(200, { backtest: await backtest.config() });
+        if (path === '/strategy/equity/config') return reply(200, { backtest: equityResearch.config() });
         const result = await engine.run(async () => {
+          if (path === '/strategy/equity/backtests') {
+            const limit = Number(url.searchParams.get('limit') ?? 20); const offset = Number(url.searchParams.get('offset') ?? 0);
+            if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 || !Number.isSafeInteger(offset) || offset < 0) fail('Invalid pagination');
+            return { runs: (await store.backtests(limit, offset, equityDescriptor.id)).map(backtestRecord), limit, offset };
+          }
+          if (path.startsWith('/strategy/equity/backtests/')) {
+            const id = path.split('/').at(-1);
+            if (!/^[0-9a-f-]{36}$/i.test(id)) fail('Invalid backtest ID');
+            const run = await store.backtest(id);
+            if (!run || run.strategy_id !== equityDescriptor.id) fail('Equity backtest not found', 404);
+            return { run: backtestRecord(run) };
+          }
           if (path === '/strategy/backtests') {
             const limit = Number(url.searchParams.get('limit') ?? 50); const offset = Number(url.searchParams.get('offset') ?? 0);
             if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 || !Number.isSafeInteger(offset) || offset < 0) fail('Invalid pagination');
-            return { runs: (await store.backtests(limit, offset)).map(backtestRecord), limit, offset };
+            return { runs: (await store.backtests(limit, offset, backtestDescriptor.id)).map(backtestRecord), limit, offset };
           }
           if (path.startsWith('/strategy/backtests/')) {
             const id = path.split('/').at(-1);
             if (!/^[0-9a-f-]{36}$/i.test(id)) fail('Invalid backtest ID');
             const run = await store.backtest(id);
-            if (!run) fail('Backtest not found', 404);
+            if (!run || run.strategy_id !== backtestDescriptor.id) fail('Backtest not found', 404);
             return { run: backtestRecord(run) };
           }
           if (path === '/settings') { const state = await store.state(); return { active: editableValues(config), saved: state.settings ?? {}, pendingRestart: Boolean(state.settingsPending), editableKeys: EDITABLE_KEYS, note: 'Changes apply after npm start. Credentials stay in .env; use the account switch for the active mode.' }; }
@@ -126,9 +141,16 @@ export function createServer({ engine, store, broker, liveView = null, paperView
       if (req.headers['x-local-action'] !== 'confirm') fail('Sensitive operations require X-Local-Action: confirm', 403);
       const body = await jsonBody(req);
       if (!body || Array.isArray(body) || typeof body !== 'object') fail('JSON object required');
-      if (config.mode !== 'paper' && !['/trading/stop', '/trading/kill-switch', '/trading/environment', '/strategy/backtest'].includes(path)) fail('Live operations unavailable in Phase 1', 403);
+      if (config.mode !== 'paper' && !['/trading/stop', '/trading/kill-switch', '/trading/environment', '/strategy/backtest', '/strategy/equity/backtest'].includes(path)) fail('Live operations unavailable in Phase 1', 403);
       let data;
-      if (path === '/strategy/backtest') {
+      if (path === '/strategy/equity/backtest') {
+        const report = await equityResearch.run(body);
+        const saved = await engine.run(() => store.saveBacktest({ strategyId: equityDescriptor.id,
+          strategyVersion: equityDescriptor.version, dataset: report.dataset, parameters: report.parameters,
+          result: report.result, checksRequested: false }));
+        data = backtestRecord(saved);
+      }
+      else if (path === '/strategy/backtest') {
         const report = await backtest.run(body);
         const saved = await engine.run(() => store.saveBacktest({ strategyId: backtestDescriptor.id,
           strategyVersion: backtestDescriptor.version, dataset: report.dataset, parameters: report.values,
@@ -183,7 +205,7 @@ export function createServer({ engine, store, broker, liveView = null, paperView
   return server;
 }
 export function openapi() {
-  const reads = ['/settings', '/strategy/backtest/config', '/strategy/backtests', '/strategy/backtests/{id}', '/paper/overview', '/live/overview', '/dashboard', '/journal', '/health', '/ready', '/status', '/account', '/positions', '/orders', '/trades', '/signals', '/strategies',
+  const reads = ['/settings', '/strategy/backtest/config', '/strategy/backtests', '/strategy/backtests/{id}', '/strategy/equity/config', '/strategy/equity/backtests', '/strategy/equity/backtests/{id}', '/paper/overview', '/live/overview', '/dashboard', '/journal', '/health', '/ready', '/status', '/account', '/positions', '/orders', '/trades', '/signals', '/strategies',
     '/performance', '/risk/status', '/clock', '/calendar', '/market/latest', '/market/bars', '/broker/orders',
     '/audit/decisions', '/audit/risk', '/audit/order-events', '/audit/events', '/audit/snapshots', '/audit/sessions'];
   const writes = ['/strategy/backtest', '/trading/environment', '/settings', '/trading/start', '/trading/stop', '/trading/kill-switch', '/test/signals', '/positions/close', '/orders/cancel', '/reconcile'];
