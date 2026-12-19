@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { createAiNewsAnalyst } from './ai-analysis.js';
+import { scoreNewsAssessments } from './scorecard.js';
 
 export const NEWS_AGENT_VERSION = 'news-trend-1.0.0';
 const SYMBOL = /^[A-Z][A-Z0-9.]{0,9}$/;
@@ -116,6 +117,10 @@ export function createNewsIntelligence({ broker, news, store, engine, config, ac
       if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new Error('Invalid assessment limit');
       return engine.run(async () => (await store.query(`SELECT * FROM news_assessments
         WHERE mode=$1 AND ($2::text='' OR symbol=$2) ORDER BY assessed_at DESC LIMIT $3`, [store.mode, symbol, limit])).rows);
+    },
+    async scorecard() {
+      return engine.run(async () => scoreNewsAssessments((await store.query(
+        'SELECT assessment,outcomes FROM news_assessments WHERE mode=$1', [store.mode])).rows));
     },
     async analyze(id) {
       if (!/^[0-9a-f-]{36}$/i.test(id)) throw new Error('Invalid assessment ID');

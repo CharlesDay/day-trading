@@ -518,7 +518,7 @@
       {#if orderPreview && orderPreview.signature === orderSignature}
         <div class="order-preview"><div class="order-preview-heading"><strong class:positive={orderPreview.risk.approved} class:negative={!orderPreview.risk.approved}>{orderPreview.risk.approved ? 'Current checks pass' : 'Current checks block this order'}</strong><span>Estimated value {money(orderPreview.risk.estimatedValue)}</span></div>
           <p>Checked {time(orderPreview.checkedAt)} CT at market price {money(orderPreview.market.price)}. This is a preview; submission checks again.</p>
-          <div class="order-preview-checks">{#each orderPreview.risk.checks as check}<div class:failed={!check.passed}><span>{check.passed ? '✓' : '×'}</span>{human(check.name)}{#if check.detail}<small>{check.detail}</small>{/if}</div>{/each}</div>
+          <div class="order-preview-checks">{#each orderPreview.risk.checks as check}<div class:failed={!check.passed}><span>{check.passed ? '✓' : '×'}</span>{human(check.name)}{#if check.name === 'strategy_position_ownership'}<HelpTip text={help.strategyPositionOwnership}/>{/if}{#if check.detail}<small>{check.detail}</small>{/if}</div>{/each}</div>
         </div>
       {:else if orderPreview}<p class="caption mt-3">Order details changed. Run the risk preview again.</p>{/if}
     {:else if confirmation.action === 'retry'}<pre>{JSON.stringify(pendingOrder?.body, null, 2)}</pre>

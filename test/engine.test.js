@@ -27,6 +27,34 @@ test('signal -> decision -> risk -> committed intent -> broker order', async () 
   assert.equal(f.store.decisions.length, 1); assert.equal(f.store.risks[0].data.approved, true);
   assert.equal((await f.store.localOrders())[0].status, 'accepted');
 });
+test('an existing position only accepts buys from its recorded strategy version', async () => {
+  const make = async (owner = 'parameter-runner', brokerQty = '1') => {
+    const f = fixture();
+    f.broker.holdings = [{ symbol: 'QQQ', qty: brokerQty, marketValue: String(500 * Number(brokerQty)) }];
+    if (owner) await f.store.fill({ id: 'existing-fill', symbol: 'QQQ', side: 'buy', qty: '1', price: '500',
+      timestamp: new Date(Date.now() - 60000).toISOString(), strategyId: owner, strategyVersion: '1.0.0' });
+    return f;
+  };
+  const different = await make();
+  const denied = await different.engine.controlled(signal());
+  assert.equal(denied.status, 'risk_rejected');
+  assert.equal(denied.risk.checks.find(check => check.name === 'strategy_position_ownership').passed, false);
+  assert.equal(different.broker.submissions, 0);
+  const preview = await different.engine.previewPaperOrder({ symbol: 'QQQ', action: 'BUY', qty: 1, orderType: 'market' });
+  assert.equal(preview.risk.checks.find(check => check.name === 'strategy_position_ownership').passed, false);
+
+  const same = await make('controlled-test');
+  assert.equal((await same.engine.controlled(signal())).status, 'accepted');
+  assert.equal(same.broker.submissions, 1);
+
+  for (const [owner, qty] of [[null, '1'], ['controlled-test', '2']]) {
+    const f = await make(owner, qty);
+    const result = await f.engine.controlled(signal());
+    assert.equal(result.status, 'risk_rejected');
+    assert.equal(result.risk.checks.find(check => check.name === 'strategy_position_ownership').passed, false);
+    assert.equal(f.broker.submissions, 0);
+  }
+});
 test('concurrent duplicate requests submit exactly once', async () => {
   const f = fixture(); const s = signal(); const results = await Promise.all(Array.from({ length: 8 }, () => f.engine.controlled(s)));
   assert.equal(f.broker.submissions, 1); assert.equal(results.filter(r => r.duplicate).length, 7);

@@ -9,7 +9,7 @@ export function decide(signal, positions, market) {
     side: signal.action === 'BUY' ? 'buy' : 'sell', qty: qty.toString(), type: signal.orderType,
     ...(signal.orderType === 'limit' ? { limitPrice: signal.limitPrice } : {}) }, market };
 }
-export function evaluateRisk({ signal, order, market, account, positions, openOrders, clock, state, tradesToday, unresolved, config, now = Date.now() }) {
+export function evaluateRisk({ signal, order, market, account, positions, openOrders, clock, state, tradesToday, unresolved, config, ownership, now = Date.now() }) {
   const checks = [];
   const check = (name, passed, detail) => checks.push({ name, passed: Boolean(passed), ...(detail ? { detail } : {}) });
   const limits = config.risk;
@@ -38,6 +38,8 @@ export function evaluateRisk({ signal, order, market, account, positions, openOr
   check('whole_shares', qty.isInteger() && qty.gt(0));
   check('no_shorting', order.side === 'buy' || reducing);
   check('no_existing_short_positions', positions.every(p => D(p.qty).gte(0)) || reducing);
+  check('strategy_position_ownership', order.side !== 'buy' || !held.gt(0) || ownership?.allowed === true,
+    order.side === 'buy' && held.gt(0) ? ownership?.reason ?? 'Position ownership is unknown' : undefined);
   check('executor_enabled', reducing || state.enabled);
   check('kill_switch', reducing || !state.killSwitch);
   check('resolved_submission_outcomes', unresolved.length === 0);

@@ -99,6 +99,7 @@ export function createServer({ engine, store, broker, liveView = null, paperView
           const symbol = (url.searchParams.get('symbol') ?? '').trim().toUpperCase();
           const limit = Number(url.searchParams.get('limit') ?? 30);
           return reply(200, { agent: intelligence.status(), acceptance: await acceptance.status(),
+            scorecard: await intelligence.scorecard(),
             assessments: (await intelligence.list({ symbol, limit })).map(assessmentRecord) });
         }
         if (path === '/paper/acceptance') return reply(200, { acceptance: await acceptance.status() });

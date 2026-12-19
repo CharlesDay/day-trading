@@ -60,6 +60,15 @@ test('AI research endpoint requires an API key and never reaches broker orders b
   assert.equal(response.status, 503);
   assert.equal(f.broker.submissions, 0);
 });
+test('news assessment API includes an all-history scorecard', async t => {
+  const f = await api(t);
+  const response = await fetch(`${f.url}/api/news/assessments?limit=1`);
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.scorecard.total, 0);
+  assert.equal(body.scorecard.horizons['1d'].accuracyPct, null);
+  assert.deepEqual(body.assessments, []);
+});
 
 test('chat status and read-only chat endpoint do not submit broker orders', async t => {
   const f = await api(t, { assistant: {

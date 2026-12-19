@@ -1,6 +1,7 @@
 import { assertBroker, terminalStatuses } from '../broker/contract.js';
 import { ControlledStrategy, validateSignal } from '../strategy/controlled.js';
 import { decide, evaluateRisk } from './risk.js';
+import { positionOwnership } from './ownership.js';
 import { tradingDayStart } from '../time.js';
 import { randomUUID } from 'node:crypto';
 export class Engine {
@@ -86,6 +87,7 @@ export class Engine {
       const decision = decide(signal, positions, market);
       if (decision.action !== 'order') throw new Error('Preview requires an order action');
       const risk = evaluateRisk({ signal, order: decision.order, market, account, positions, openOrders, clock,
+        ownership: await positionOwnership({ signal, order: decision.order, positions, store: this.store }),
         state: await this.store.state(), tradesToday: await this.store.countToday(),
         unresolved: await this.store.unresolved(), config: this.config });
       return { checkedAt: new Date().toISOString(), symbol: draft.symbol, action: draft.action,
@@ -109,6 +111,7 @@ export class Engine {
         return { signalId: signal.id, status: 'held' };
       }
       const risk = evaluateRisk({ signal, order: decision.order, market, ...context,
+        ownership: await positionOwnership({ signal, order: decision.order, positions: context.positions, store: this.store }),
         clock: await this.broker.clock(), state: await this.store.state(),
         tradesToday: await this.store.countToday(), unresolved: await this.store.unresolved(), config: this.config });
       await this.store.risk(signal.id, { ...risk, context, market, limits: this.config.risk });

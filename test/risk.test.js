@@ -33,3 +33,8 @@ test('external market orders with unknown valuation fail closed', () => {
   const c = context(); c.openOrders = [{ symbol: 'SPY', side: 'buy', qty: '1', filledQty: '0' }];
   assert.throws(() => evaluateRisk(c), /Cannot value/);
 });
+test('a buy into a held symbol fails closed without verified strategy ownership', () => {
+  const c = context(); c.positions = [{ symbol: 'QQQ', qty: '1', marketValue: '500' }];
+  const risk = evaluateRisk(c);
+  assert.equal(risk.checks.find(check => check.name === 'strategy_position_ownership').passed, false);
+});

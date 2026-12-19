@@ -6,12 +6,11 @@
   let rows = $state([]);
   let agent = $state(null);
   let acceptance = $state(null);
+  let scorecard = $state(null);
   let loading = $state(false);
   let busy = $state(false);
   let error = $state('');
   let message = $state('');
-  const completed = $derived(rows.filter(row => row.outcomes?.['1d']?.heldUp !== null && row.outcomes?.['1d']?.heldUp !== undefined));
-  const correct = $derived(completed.filter(row => row.outcomes['1d'].heldUp).length);
 
   function when(value) {
     return value ? new Date(value).toLocaleString('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—';
@@ -24,6 +23,7 @@
       rows = result.assessments;
       agent = result.agent;
       acceptance = result.acceptance;
+      scorecard = result.scorecard;
       error = '';
     } catch (e) { error = e.message; }
     finally { loading = false; }
@@ -38,6 +38,7 @@
       rows = [result.result, ...rows.filter(row => row.id !== result.result.id)].slice(0, 30);
       message = `${symbol} assessment saved. No order was placed.`;
       ticker = symbol;
+      await refresh();
     } catch (e) { error = e.message; }
     finally { busy = false; }
   }
@@ -88,10 +89,28 @@
       <p class="caption">A 1 day outcome uses the next trading day's close after the assessment. The worker checks hourly and retries each pending assessment at most once every 6 hours. Weekends and market holidays do not count.</p>
     </div>
     <div class="stats">
-      <div><strong>{rows.length}</strong><span>Saved</span></div>
-      <div><strong>{completed.length ? `${correct}/${completed.length}` : '—'}</strong><span>1 day calls held up</span></div>
+      <div><strong>{scorecard?.total ?? '—'}</strong><span>Saved</span></div>
+      <div><strong>{scorecard?.horizons?.['1d']?.accuracyPct != null ? `${scorecard.horizons['1d'].accuracyPct}%` : '—'}</strong><span>1 day direction</span></div>
     </div>
   </div>
+  {#if scorecard}
+    <div class="scorecard" aria-label="Assessment outcome scorecard">
+      {#each ['1d', '5d'] as horizon}
+        {@const outcome = scorecard.horizons[horizon]}
+        <div class="scorecard-metric">
+          <span class="eyebrow">{horizon === '1d' ? 'NEXT TRADING DAY' : 'FIVE TRADING DAYS'}</span>
+          <strong>{outcome.accuracyPct == null ? (outcome.directional ? 'Awaiting outcomes' : 'No directional calls') : `${outcome.accuracyPct}% held up`}</strong>
+          <span>{outcome.correct} correct · {outcome.incorrect} incorrect · {outcome.pending} pending</span>
+        </div>
+      {/each}
+      <div class="scorecard-metric">
+        <span class="eyebrow">VERDICTS</span>
+        <strong>{scorecard.verdicts.bullish} bullish · {scorecard.verdicts.bearish} bearish</strong>
+        <span>{scorecard.verdicts.mixed} mixed · {scorecard.verdicts.insufficient} insufficient</span>
+      </div>
+    </div>
+    <p class="caption scorecard-note" title={scorecard.methodology}>Direction score uses all saved assessments in this account mode. Only bullish and bearish calls count; pending, mixed and insufficient calls are excluded from accuracy. This is not trading P&amp;L.</p>
+  {/if}
   <form class="assess-form" onsubmit={assess}>
     <label for="assess-ticker">Assess a ticker</label>
     <input id="assess-ticker" maxlength="10" bind:value={ticker} placeholder="SPY" />
@@ -161,4 +180,5 @@
   .ai-card li small{display:block;margin-top:3px}
   .ai-card a{color:#9bd4cf;margin-right:8px}
   .ai-card .ai-uncertainty{color:#d9bc8d}
+  .scorecard{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:19px}.scorecard-metric{display:flex;flex-direction:column;gap:7px;padding:15px;border:1px solid #344952;border-radius:10px;background:#172931}.scorecard-metric .eyebrow{margin:0}.scorecard-metric strong{color:#e7f5f1;font-size:15px}.scorecard-metric>span:last-child{color:#9eb5bb;font-size:11px}.scorecard-note{margin:8px 0 0}@media(max-width:700px){.scorecard{grid-template-columns:1fr}}
 </style>
