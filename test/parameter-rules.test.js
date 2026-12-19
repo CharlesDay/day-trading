@@ -30,3 +30,14 @@ test('same-session crossover buys, closes, and forces exit', () => {
   assert.equal(evaluateRunner(bars.slice(1), values, 0).action, 'HOLD');
   assert.equal(evaluateRunner([{ timestamp: '2026-12-18T20:55:00Z', close: 100, day: '2026-12-18' }], runnerDefaults, 1).action, 'CLOSE_POSITION');
 });
+
+test('a gap in the moving-average window cannot create an entry', () => {
+  const values = validateRunnerValues({ shortWindow: 2, longWindow: 3 });
+  const start = Date.parse('2026-12-18T15:00:00Z');
+  const bars = [10, 9, 8, 12].map((close, index) => ({
+    timestamp: new Date(start + (index === 3 ? 4 : index) * 300000).toISOString(),
+    close, day: '2026-12-18',
+  }));
+  assert.equal(evaluateRunner(bars, values, 0).action, 'HOLD');
+  assert.match(evaluateRunner(bars, values, 0).reason, /data gap/);
+});

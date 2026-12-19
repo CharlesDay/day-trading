@@ -68,7 +68,12 @@ export function evaluateRunner(bars, values, positionQty = 0) {
   if (held && local.minute >= minuteOfDay(values.forceExit)) return { action: 'CLOSE_POSITION', reason: 'Forced intraday exit' };
   const session = bars.filter(bar => bar.day === last.day);
   if (session.length < values.longWindow + 1) return { action: 'HOLD', reason: 'Waiting for same-session moving-average warmup' };
-  const closes = session.map(bar => Number(bar.close));
+  const window = session.slice(-values.longWindow - 1);
+  if (window.some((bar, index) => index > 0 &&
+    Date.parse(bar.timestamp) - Date.parse(window[index - 1].timestamp) !== 300000)) {
+    return { action: 'HOLD', reason: 'Waiting for consecutive five-minute candles after a data gap' };
+  }
+  const closes = window.map(bar => Number(bar.close));
   const currentShort = average(closes.slice(-values.shortWindow));
   const currentLong = average(closes.slice(-values.longWindow));
   const previousShort = average(closes.slice(-values.shortWindow - 1, -1));

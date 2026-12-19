@@ -65,14 +65,21 @@ export class ParameterRunner {
   async minuteBars(symbol) {
     const result = await this.store.query(`SELECT data FROM market_data WHERE mode='paper' AND kind='bar'
       AND created_at > now()-interval '2 days' AND data->>'symbol'=$1
-      ORDER BY created_at DESC LIMIT 1200`, [symbol]);
+      AND data->>'feed'=$2 AND data->>'timeframe'='1Min'
+      ORDER BY created_at DESC LIMIT 1200`, [symbol, this.config.feed]);
     return result.rows.map(row => row.data);
   }
   async record({ row, kind, barAt, decision, outcome, signal = null, detail = {} }) {
     await this.store.transaction(async () => {
       await this.store.query(`INSERT INTO parameter_runner_evaluations
         (mode,version,kind,bar_at,action,reason,outcome,signal_id,detail)
-        VALUES('paper',$1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(mode,version,kind,bar_at) DO NOTHING`,
+        VALUES('paper',$1,$2,$3,$4,$5,$6,$7,$8)
+        ON CONFLICT(mode,version,kind,bar_at) DO UPDATE SET
+          action=EXCLUDED.action,reason=EXCLUDED.reason,outcome=EXCLUDED.outcome,
+          signal_id=EXCLUDED.signal_id,detail=EXCLUDED.detail,created_at=now()
+        WHERE parameter_runner_evaluations.kind='deadline'
+          AND parameter_runner_evaluations.outcome='error'
+          AND parameter_runner_evaluations.signal_id IS NULL`,
       [row.version, kind, barAt, decision.action, decision.reason, outcome, signal?.id ?? null, detail]);
       if (kind === 'bar') await this.store.query(`UPDATE parameter_runner SET last_bar_at=$1 WHERE mode='paper' AND version=$2
         AND (last_bar_at IS NULL OR last_bar_at < $1)`, [barAt, row.version]);
@@ -123,8 +130,8 @@ export class ParameterRunner {
     const conflict = positionQty !== owned;
     if (owned > 0 && row.last_bar_at && marketTime(row.last_bar_at).day !== local.day) {
       const deadlineAt = new Date(Date.parse(tradingDayStart(new Date(timestamp))) + 570 * 60000).toISOString();
-      const existing = await this.store.query(`SELECT id FROM parameter_runner_evaluations WHERE mode='paper' AND version=$1 AND kind='deadline' AND bar_at=$2`, [row.version, deadlineAt]);
-      if (!existing.rows.length) {
+      const existing = await this.store.query(`SELECT outcome,signal_id FROM parameter_runner_evaluations WHERE mode='paper' AND version=$1 AND kind='deadline' AND bar_at=$2`, [row.version, deadlineAt]);
+      if (!existing.rows.length || (existing.rows[0].outcome === 'error' && !existing.rows[0].signal_id)) {
         const decision = conflict ? { action: 'HOLD', reason: 'Carryover quantity differs from broker position; review before closing' }
           : { action: 'CLOSE_POSITION', reason: 'Unexpected overnight runner position: close at next market open' };
         return this.execute({ row, kind: 'deadline', barAt: deadlineAt, decision, owned, positionQty });
@@ -133,8 +140,8 @@ export class ParameterRunner {
     const exitMinute = Number(row.values.forceExit.slice(0, 2)) * 60 + Number(row.values.forceExit.slice(3));
     if (local.minute >= exitMinute && owned > 0) {
       const deadlineAt = new Date(Date.parse(tradingDayStart(new Date(timestamp))) + exitMinute * 60000).toISOString();
-      const existing = await this.store.query(`SELECT id FROM parameter_runner_evaluations WHERE mode='paper' AND version=$1 AND kind='deadline' AND bar_at=$2`, [row.version, deadlineAt]);
-      if (!existing.rows.length) {
+      const existing = await this.store.query(`SELECT outcome,signal_id FROM parameter_runner_evaluations WHERE mode='paper' AND version=$1 AND kind='deadline' AND bar_at=$2`, [row.version, deadlineAt]);
+      if (!existing.rows.length || (existing.rows[0].outcome === 'error' && !existing.rows[0].signal_id)) {
         const decision = conflict ? { action: 'HOLD', reason: 'Runner-owned quantity differs from broker position; review before closing' }
           : { action: 'CLOSE_POSITION', reason: 'Forced intraday exit' };
         return this.execute({ row, kind: 'deadline', barAt: deadlineAt, decision, owned, positionQty });

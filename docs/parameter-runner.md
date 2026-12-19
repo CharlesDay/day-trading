@@ -4,9 +4,10 @@ Open **Strategy runner** in the local dashboard. This is an independent SPY stoc
 
 ## Rules and settings
 
-- Consume Alpaca one-minute bars from the configured IEX or SIP market stream. Form a five-minute candle only when all five one-minute bars are present. A partial or stale candle cannot trigger an order.
+- Consume Alpaca one-minute bars from the configured IEX or SIP market stream. Form a five-minute candle only when all five one-minute bars are present. Moving-average decisions require consecutive five-minute candles from the current feed. A partial, stale, or gap-spanning candle sequence cannot trigger an order.
 - Warm up the short and long simple moving averages using completed candles from the **same New York regular session**. The defaults are 6 and 18 five-minute closes. A cross above proposes a buy when flat; a cross below proposes a close of a runner-owned position.
 - New buys are allowed from 09:45 through 15:00 ET by default. The runner tries to close its remaining position at 15:55 ET. An unexpected overnight runner position is proposed for close at the next regular open. Broker or network failures can prevent a timely exit and require operator review.
+- A forced close retries on the next poll if a quote lookup failed before any signal was submitted. Once a signal exists, the runner does not automatically submit another close for that deadline; review its outcome and any broker order before intervening.
 - `maxNotionalUsd` is an order budget, not a loss amount. Whole-share quantity is the floor of this budget divided by the latest price plus a 2% valuation buffer. If it cannot buy one share, the evaluation is held. The existing platform risk checks can still reject an order.
 
 **Off** does nothing. **Observe** records each evaluated bar and its proposed action without submitting an order. **Paper** sends eligible signals through the existing signal, risk, durable order intent, broker and reconciliation path. The runner never uses the news feed and has no live-order path. The paper mode is locked until the separate paper lifecycle acceptance passes and `PAPER_STRATEGY_ENABLED=true` is set in the ignored `.env` file followed by `npm start`. The platform's paper entry control must also be enabled for new buys. An explicit close can pass while entries are stopped, subject to its own risk checks.

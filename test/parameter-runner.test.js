@@ -22,7 +22,7 @@ function setup(state, { owned = 0, held = 0, gate = true } = {}) {
   runner.ownedQuantity = async () => owned;
   runner.minuteBars = async () => minuteBars;
   runner.record = async data => { records.push(data); };
-  return { runner, signals, records };
+  return { runner, broker, row, signals, records };
 }
 
 test('observe mode records an intraday buy proposal without placing an order', async () => {
@@ -52,4 +52,43 @@ test('paper gate and foreign position prevent automatic orders', async () => {
   const foreign = setup('paper', { held: 1, owned: 0 });
   assert.equal((await foreign.runner.tick()).action, 'HOLD');
   assert.equal(foreign.signals.length, 0);
+});
+
+test('minute history uses only the active feed and one-minute timeframe', async () => {
+  const { runner } = setup('observe');
+  let parameters;
+  delete runner.minuteBars;
+  runner.config.feed = 'sip';
+  runner.store.query = async (query, values) => {
+    assert.match(query, /data->>'timeframe'='1Min'/);
+    parameters = values;
+    return { rows: [{ data: { symbol: 'SPY', feed: 'sip' } }] };
+  };
+  assert.equal((await runner.minuteBars('SPY')).length, 1);
+  assert.deepEqual(parameters, ['SPY', 'sip']);
+});
+
+test('forced close retries a quote failure before any signal exists', async () => {
+  const { runner, broker, row, signals, records } = setup('paper', { owned: 1, held: 1 });
+  row.last_bar_at = '2026-12-18T20:50:00Z';
+  runner.now = () => Date.parse('2026-12-18T20:56:00Z');
+  let evaluation;
+  runner.store.query = async () => ({ rows: evaluation ? [evaluation] : [] });
+  runner.record = async data => {
+    records.push(data);
+    evaluation = { outcome: data.outcome, signal_id: data.signal?.id ?? null };
+  };
+  let calls = 0;
+  broker.latest = async () => {
+    if (++calls === 1) throw new Error('Temporary quote failure');
+    return { symbol: 'SPY', price: '100', timestamp: '2026-12-18T20:56:00Z' };
+  };
+  runner.logger = { error() {} };
+  assert.equal((await runner.tick()).outcome, 'error');
+  assert.equal(signals.length, 0);
+  assert.equal((await runner.tick()).outcome, 'filled');
+  assert.equal(signals.length, 1);
+  assert.equal(signals[0].action, 'CLOSE_POSITION');
+  assert.equal(records.length, 2);
+  assert.equal(await runner.tick(), undefined);
 });
