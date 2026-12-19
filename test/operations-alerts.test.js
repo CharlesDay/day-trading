@@ -43,6 +43,15 @@ test('a runner-owned position past its exit time is surfaced without an order ac
   assert.equal(result.alerts.some(item => item.id === 'runner_inventory'), false);
 });
 
+test('an early-close runner carry is surfaced after the calendar exit time', () => {
+  const input = context();
+  input.now = Date.parse('2026-12-21T18:01:00Z');
+  input.lastReconciledAt = new Date(input.now - 10000).toISOString();
+  input.positions = [{ symbol: 'SPY', qty: '1' }]; input.ownedQuantity = 1;
+  input.sessionClose = '13:00';
+  assert.equal(buildOperationalAlerts(input).alerts.find(item => item.id === 'runner_carry')?.severity, 'critical');
+});
+
 test('a failed broker clock read is visible instead of looking like a closed market', () => {
   const input = context(); input.clock = null; input.clockExpected = true;
   const result = buildOperationalAlerts(input);

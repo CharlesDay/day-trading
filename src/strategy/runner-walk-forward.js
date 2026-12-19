@@ -2,8 +2,9 @@ import { marketTime, validateRunnerValues } from './parameter-rules.js';
 import { simulateRunnerReplay } from './runner-replay.js';
 import { loadRunnerMinuteDataset, validateReplayValues } from './runner-replay-service.js';
 import { LONG_WINDOWS, SHORT_WINDOWS, runnerSummarySnapshot } from './runner-sweep.js';
+import { regularRunnerBars } from './runner-session.js';
 
-export const runnerWalkForwardDescriptor = Object.freeze({ id: 'parameter-sma-intraday-walk-forward', version: '1.0.0',
+export const runnerWalkForwardDescriptor = Object.freeze({ id: 'parameter-sma-intraday-walk-forward', version: '1.1.0',
   purpose: 'Three expanding training windows with disjoint later holdouts; research only' });
 
 function defaults(now) {
@@ -12,11 +13,10 @@ function defaults(now) {
   return { from, to, startingCash: 10000, slippageBps: 5, feePerOrder: 0 };
 }
 
-function sessionsFrom(bars) {
+function sessionsFrom(bars, calendar) {
   const byDay = new Map();
-  for (const bar of bars) {
+  for (const bar of regularRunnerBars(bars, calendar)) {
     const time = marketTime(bar.timestamp);
-    if (time.minute < 570 || time.minute >= 960) continue;
     const day = byDay.get(time.day) ?? [];
     day.push(bar); byDay.set(time.day, day);
   }
@@ -27,9 +27,9 @@ function sessionsFrom(bars) {
 
 const money = value => Math.round(value * 100) / 100;
 
-export function walkForwardRunner(bars, savedValues, model) {
+export function walkForwardRunner(bars, savedValues, model, calendar = null) {
   const values = validateRunnerValues(savedValues);
-  const sessions = sessionsFrom(bars);
+  const sessions = sessionsFrom(bars, calendar);
   const firstTraining = Math.max(10, Math.floor(sessions.length * 0.45));
   const block = Math.floor((sessions.length - firstTraining) / 3);
   const folds = [], trades = [];
@@ -41,7 +41,7 @@ export function walkForwardRunner(bars, savedValues, model) {
     const candidates = [];
     for (const shortWindow of SHORT_WINDOWS) for (const longWindow of LONG_WINDOWS) {
       const settings = { ...values, shortWindow, longWindow };
-      const summary = simulateRunnerReplay(training, settings, model).summary;
+      const summary = simulateRunnerReplay(training, settings, model, calendar).summary;
       if (summary.completedTrades >= 3) candidates.push({ shortWindow, longWindow,
         training: runnerSummarySnapshot(summary) });
     }
@@ -49,9 +49,9 @@ export function walkForwardRunner(bars, savedValues, model) {
       a.training.maxDrawdownPct - b.training.maxDrawdownPct ||
       a.shortWindow - b.shortWindow || a.longWindow - b.longWindow);
     const leader = candidates[0] ?? null;
-    const baseline = simulateRunnerReplay(holdout, values, model);
+    const baseline = simulateRunnerReplay(holdout, values, model, calendar);
     const chosen = leader ? simulateRunnerReplay(holdout,
-      { ...values, shortWindow: leader.shortWindow, longWindow: leader.longWindow }, model) : null;
+      { ...values, shortWindow: leader.shortWindow, longWindow: leader.longWindow }, model, calendar) : null;
     if (chosen) trades.push(...chosen.trades.map(trade => ({ fold: index + 1,
       shortWindow: leader.shortWindow, longWindow: leader.longWindow, ...trade })));
     folds.push({ number: index + 1, trainingFrom: sessions[0].date,
@@ -83,9 +83,9 @@ export function createRunnerWalkForwardService({ broker, feed, now = () => Date.
       if ((Date.parse(model.to) - Date.parse(model.from)) / 86400000 < 25) {
         throw new Error('Choose at least 25 calendar days for walk-forward validation');
       }
-      const { bars, dataset } = await loadRunnerMinuteDataset(broker, { symbol: runner.values.symbol,
+      const { bars, calendar, dataset } = await loadRunnerMinuteDataset(broker, { symbol: runner.values.symbol,
         from: model.from, to: model.to, feed });
-      const result = walkForwardRunner(bars, runner.values, model);
+      const result = walkForwardRunner(bars, runner.values, model, calendar);
       return { parameters: { ...model, runner: runner.values, runnerVersion: runner.version, feed,
         grid: { shortWindows: SHORT_WINDOWS, longWindows: LONG_WINDOWS } },
         dataset: { ...dataset, sessions: result.sessions }, result };

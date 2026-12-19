@@ -38,6 +38,21 @@ test('runner replay forces an intraday exit even without a bearish crossover', (
   assert.equal(result.summary.openShares, 0);
 });
 
+test('runner replay exits before an early close without inventing overnight exposure', () => {
+  const closes = Array.from({ length: 42 }, (_, index) => index < 3 ? 100 : index < 5 ? 99 : 101);
+  const calendar = [{ date: '2026-12-18', open: '09:30', close: '13:00' }];
+  const afterClose = Array.from({ length: 5 }, (_, minute) => ({
+    timestamp: new Date(Date.parse('2026-12-18T18:00:00Z') + minute * 60000).toISOString(),
+    open: '50', high: '50', low: '50', close: '50', volume: '100',
+  }));
+  const result = simulateRunnerReplay([...bars(closes), ...afterClose], settings, model, calendar);
+  assert.equal(result.summary.completedTrades, 1);
+  assert.equal(result.trades[0].exitAt, '2026-12-18T17:56:00.000Z');
+  assert.equal(result.trades[0].reason, 'Forced intraday exit');
+  assert.equal(result.summary.overnightCarries, 0);
+  assert.equal(result.summary.minuteBars, 210);
+});
+
 test('replay dates are bounded and minute history follows every Alpaca page', async () => {
   const now = Date.parse('2026-12-19T12:00:00Z');
   assert.throws(() => validateReplayValues({ from: '2026-12-01', to: '2026-12-19' }, now), /ending before today/);

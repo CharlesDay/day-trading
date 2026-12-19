@@ -1,8 +1,9 @@
 import { marketTime, validateRunnerValues } from './parameter-rules.js';
 import { simulateRunnerReplay } from './runner-replay.js';
 import { loadRunnerMinuteDataset, validateReplayValues } from './runner-replay-service.js';
+import { regularRunnerBars } from './runner-session.js';
 
-export const runnerSweepDescriptor = Object.freeze({ id: 'parameter-sma-intraday-search', version: '1.0.1',
+export const runnerSweepDescriptor = Object.freeze({ id: 'parameter-sma-intraday-search', version: '1.1.0',
   purpose: 'Training-only parameter ranking with a later untouched holdout; research only' });
 export const SHORT_WINDOWS = Object.freeze([3, 4, 5, 6, 8, 10, 12]);
 export const LONG_WINDOWS = Object.freeze([15, 18, 21, 25, 30, 36, 45]);
@@ -13,11 +14,8 @@ function defaults(now) {
   return { from, to, startingCash: 10000, slippageBps: 5, feePerOrder: 0 };
 }
 
-function splitSessions(bars) {
-  const regular = bars.filter(bar => {
-    const minute = marketTime(bar.timestamp).minute;
-    return minute >= 570 && minute < 960;
-  });
+function splitSessions(bars, calendar) {
+  const regular = regularRunnerBars(bars, calendar);
   const sessions = [...new Set(regular.map(bar => marketTime(bar.timestamp).day))];
   if (sessions.length < 10) throw new Error('Parameter search needs at least ten sessions with minute bars');
   const trainingCount = Math.floor(sessions.length * 0.7);
@@ -34,13 +32,13 @@ export function runnerSummarySnapshot(summary) {
     unfilledSignals: summary.unfilledSignals, completeCandles: summary.completeCandles };
 }
 
-export function searchRunnerParameters(bars, savedValues, model) {
+export function searchRunnerParameters(bars, savedValues, model, calendar = null) {
   const values = validateRunnerValues(savedValues);
-  const split = splitSessions(bars);
+  const split = splitSessions(bars, calendar);
   const candidates = [];
   for (const shortWindow of SHORT_WINDOWS) for (const longWindow of LONG_WINDOWS) {
     const settings = { ...values, shortWindow, longWindow };
-    const train = simulateRunnerReplay(split.training, settings, model);
+    const train = simulateRunnerReplay(split.training, settings, model, calendar);
     candidates.push({ shortWindow, longWindow, training: runnerSummarySnapshot(train.summary),
       eligible: train.summary.completedTrades >= 3 });
   }
@@ -51,13 +49,13 @@ export function searchRunnerParameters(bars, savedValues, model) {
   const leaders = candidates.filter(candidate => candidate.eligible).slice(0, 10);
   for (const candidate of leaders) {
     const settings = { ...values, shortWindow: candidate.shortWindow, longWindow: candidate.longWindow };
-    candidate.validation = runnerSummarySnapshot(simulateRunnerReplay(split.validation, settings, model).summary);
+    candidate.validation = runnerSummarySnapshot(simulateRunnerReplay(split.validation, settings, model, calendar).summary);
   }
-  const baselineTraining = simulateRunnerReplay(split.training, values, model);
-  const baselineValidation = simulateRunnerReplay(split.validation, values, model);
+  const baselineTraining = simulateRunnerReplay(split.training, values, model, calendar);
+  const baselineValidation = simulateRunnerReplay(split.validation, values, model, calendar);
   const winner = leaders[0] ?? null;
   const winningReplay = winner ? simulateRunnerReplay(split.validation,
-    { ...values, shortWindow: winner.shortWindow, longWindow: winner.longWindow }, model) : null;
+    { ...values, shortWindow: winner.shortWindow, longWindow: winner.longWindow }, model, calendar) : null;
   return { split: { sessions: split.sessions.length, trainingSessions: split.sessions.indexOf(split.firstValidationDay),
     validationSessions: split.sessions.length - split.sessions.indexOf(split.firstValidationDay),
     trainingThrough: split.lastTrainingDay, validationFrom: split.firstValidationDay,
@@ -82,9 +80,9 @@ export function createRunnerSweepService({ broker, feed, now = () => Date.now() 
       if ((Date.parse(model.to) - Date.parse(model.from)) / 86400000 < 14) {
         throw new Error('Choose at least 14 calendar days for the train/holdout search');
       }
-      const { bars, dataset } = await loadRunnerMinuteDataset(broker, { symbol: runner.values.symbol,
+      const { bars, calendar, dataset } = await loadRunnerMinuteDataset(broker, { symbol: runner.values.symbol,
         from: model.from, to: model.to, feed });
-      const result = searchRunnerParameters(bars, runner.values, model);
+      const result = searchRunnerParameters(bars, runner.values, model, calendar);
       return { parameters: { ...model, runner: runner.values, runnerVersion: runner.version, feed,
         searchGrid: { shortWindows: SHORT_WINDOWS, longWindows: LONG_WINDOWS } },
         dataset: { ...dataset, ...result.split }, result };

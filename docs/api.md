@@ -18,6 +18,7 @@ All mutations require `Content-Type: application/json`, `X-Local-Action: confirm
 | `/strategy/backtest/config` | Backtest defaults, strategy version, and local NQ dataset identity |
 | `/strategy/backtests?limit=50&offset=0` | Saved backtest summaries without the large trade ledger |
 | `/strategy/backtests/:uuid` | One immutable saved run, including exact parameters, dataset SHA-256, and every modeled trade |
+| `/strategy/runner` | Current runner settings/evaluations and `observation` virtual position, completed win/loss counts, estimated realized P&L and recent virtual trades for this settings version |
 | `/strategy/runner/replay/config` | Current saved runner settings, historical feed and replay defaults |
 | `/strategy/runner/replays?limit=20` | Saved runner replay summaries |
 | `/strategy/runner/replays/:uuid` | One saved runner replay with full trades and equity curve |
@@ -70,6 +71,8 @@ Local collection endpoints accept `limit` (1–500, default 100) and `offset` (d
 Successful backtests are saved automatically. Each record includes the active paper/live environment label, strategy ID and version, all validated parameters, dataset metadata and SHA-256, metrics, comparison runs, optional robustness checks, and the full trade ledger. Invalid or interrupted tests are not saved as completed runs. History is immutable through the API: there are no update or delete routes.
 
 New runner replay, search and walk-forward records include `dataset.quality` with per-session expected/observed minute counts, missing minutes, complete five-minute candles, gap lengths and early-close flags, plus `dataset.calendarSha256`. Old saved runs may not contain those fields. The quality status is diagnostic; it does not filter or alter simulated trades.
+
+New runner research runs also use the Alpaca calendar to exclude bars after an early close and schedule forced exits five minutes before that close. Older saved runs retain their original model version and results. Observe-mode trade estimates are separate from actual brokerage fills and account performance.
 
 ## Controlled input
 

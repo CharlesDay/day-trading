@@ -1,10 +1,12 @@
 import { marketTime } from '../strategy/parameter-rules.js';
 import { terminalStatuses } from '../broker/contract.js';
+import { sessionExitMinute } from '../strategy/runner-session.js';
 
 const action = (id, severity, title, detail, section) => ({ id, severity, title, detail, section });
 
 export function buildOperationalAlerts({ mode, reconciled, lastReconciledAt, reconcileIntervalMs,
-  streams, clock, clockExpected = false, runner, unresolved = [], orders = [], positions = [], ownedQuantity = null, now = Date.now() }) {
+  streams, clock, clockExpected = false, runner, unresolved = [], orders = [], positions = [], ownedQuantity = null,
+  sessionClose = null, now = Date.now() }) {
   const alerts = [];
   const age = now - Date.parse(lastReconciledAt);
   const current = Boolean(reconciled && Number.isFinite(age) && age >= 0 &&
@@ -55,7 +57,11 @@ export function buildOperationalAlerts({ mode, reconciled, lastReconciledAt, rec
       `Broker reports ${brokerQty} share${brokerQty === 1 ? '' : 's'}; runner fill history reports ${ownedQuantity}. Inspect ownership and fills before any order.`, 'risk'));
     else if (ownedQuantity > 0 && !working.some(order => order.request?.symbol === symbol && order.request?.side === 'sell')) {
       const local = marketTime(now);
-      const exit = Number(runner.values.forceExit?.slice(0, 2)) * 60 + Number(runner.values.forceExit?.slice(3));
+      let exit = Number(runner.values.forceExit?.slice(0, 2)) * 60 + Number(runner.values.forceExit?.slice(3));
+      if (sessionClose) {
+        const close = Number(sessionClose.slice(0, 2)) * 60 + Number(sessionClose.slice(3));
+        try { exit = sessionExitMinute(runner.values, close); } catch { /* Retain configured exit if calendar is invalid. */ }
+      }
       const lastBarDay = runner.lastBarAt ? marketTime(runner.lastBarAt).day : local.day;
       if (Number.isFinite(exit) && (local.minute >= exit || lastBarDay < local.day)) {
         alerts.push(action('runner_carry', 'critical', `${symbol} runner position remains past its exit time`,

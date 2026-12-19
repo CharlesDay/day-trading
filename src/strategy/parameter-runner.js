@@ -2,8 +2,9 @@ import { createHash } from 'node:crypto';
 import { completedFiveMinuteBars, evaluateRunner, marketTime, runnerDefaults, validateRunnerValues } from './parameter-rules.js';
 import { tradingDayStart } from '../time.js';
 import { createPaperAcceptance } from '../acceptance/paper.js';
+import { clockSessionClose, sessionExitMinute } from './runner-session.js';
 
-export const runnerDescriptor = Object.freeze({ id: 'parameter-sma-intraday', version: '1.0.0', timeframe: '5Min' });
+export const runnerDescriptor = Object.freeze({ id: 'parameter-sma-intraday', version: '1.1.0', timeframe: '5Min' });
 const STATES = new Set(['off', 'observe', 'paper']);
 
 function signalId(key) {
@@ -33,6 +34,25 @@ export class ParameterRunner {
       WHERE f.mode='paper' AND s.payload->>'strategyId'=$1 AND s.payload->>'symbol'=$2`, [runnerDescriptor.id, symbol]);
     return Number(result.rows[0].qty);
   }
+  async observationPosition(version) {
+    const result = await this.store.query(`SELECT quantity,entry_price,entry_at FROM parameter_runner_observation_trades
+      WHERE version=$1 AND exit_at IS NULL ORDER BY id DESC LIMIT 1`, [version]);
+    return result.rows[0] ?? null;
+  }
+  async observationStatus(version) {
+    const result = await this.store.query(`SELECT id,symbol,entry_at,entry_price,quantity,exit_at,exit_price,pnl
+      FROM parameter_runner_observation_trades WHERE version=$1 ORDER BY id DESC LIMIT 30`, [version]);
+    const position = await this.observationPosition(version);
+    const totals = await this.store.query(`SELECT count(*) FILTER (WHERE exit_at IS NOT NULL)::int AS completed,
+      count(*) FILTER (WHERE pnl > 0)::int AS wins,
+      count(*) FILTER (WHERE pnl < 0)::int AS losses,
+      COALESCE(sum(pnl),0) AS realized_pnl
+      FROM parameter_runner_observation_trades WHERE version=$1`, [version]);
+    const total = totals.rows[0];
+    return { version, open: position,
+      completed: Number(total.completed), wins: Number(total.wins), losses: Number(total.losses),
+      realizedPnl: Number(total.realized_pnl), trades: result.rows };
+  }
   async status() {
     const row = await this.row();
     const paperAcceptance = await this.acceptance.current();
@@ -41,7 +61,7 @@ export class ParameterRunner {
     return { descriptor: runnerDescriptor, state: row.state, version: row.version, values: row.values,
       lastBarAt: row.last_bar_at, updatedAt: row.updated_at, recent: recent.rows,
       symbolSubscribed: this.config.symbols.includes(row.values.symbol), paperStrategyEnabled: this.config.paperStrategyEnabled,
-      paperAcceptance,
+      paperAcceptance, observation: await this.observationStatus(row.version),
       tradingEnabled: (await this.store.state()).enabled };
   }
   async configure({ values, state }) {
@@ -74,9 +94,9 @@ export class ParameterRunner {
       ORDER BY created_at DESC LIMIT 1200`, [symbol, this.config.feed]);
     return result.rows.map(row => row.data);
   }
-  async record({ row, kind, barAt, decision, outcome, signal = null, detail = {} }) {
+  async record({ row, kind, barAt, decision, outcome, signal = null, detail = {}, observedFill = null }) {
     await this.store.transaction(async () => {
-      await this.store.query(`INSERT INTO parameter_runner_evaluations
+      const inserted = await this.store.query(`INSERT INTO parameter_runner_evaluations
         (mode,version,kind,bar_at,action,reason,outcome,signal_id,detail)
         VALUES('paper',$1,$2,$3,$4,$5,$6,$7,$8)
         ON CONFLICT(mode,version,kind,bar_at) DO UPDATE SET
@@ -84,8 +104,23 @@ export class ParameterRunner {
           signal_id=EXCLUDED.signal_id,detail=EXCLUDED.detail,created_at=now()
         WHERE parameter_runner_evaluations.kind='deadline'
           AND parameter_runner_evaluations.outcome='error'
-          AND parameter_runner_evaluations.signal_id IS NULL`,
+          AND parameter_runner_evaluations.signal_id IS NULL RETURNING id`,
       [row.version, kind, barAt, decision.action, decision.reason, outcome, signal?.id ?? null, detail]);
+      if (inserted.rows[0] && observedFill) {
+        const id = inserted.rows[0].id;
+        if (decision.action === 'BUY') {
+          await this.store.query(`INSERT INTO parameter_runner_observation_trades
+            (version,symbol,entry_at,entry_price,quantity,entry_evaluation_id)
+            VALUES($1,$2,$3,$4,$5,$6)`,
+          [row.version, row.values.symbol, observedFill.at, observedFill.price, observedFill.quantity, id]);
+        } else if (decision.action === 'CLOSE_POSITION') {
+          const closed = await this.store.query(`UPDATE parameter_runner_observation_trades SET
+            exit_at=$1,exit_price=$2,pnl=($2-entry_price)*quantity,exit_evaluation_id=$3
+            WHERE version=$4 AND exit_at IS NULL RETURNING id`,
+          [observedFill.at, observedFill.price, id, row.version]);
+          if (closed.rows.length !== 1) throw new Error('Observation position could not be closed consistently');
+        }
+      }
       if (kind === 'bar') await this.store.query(`UPDATE parameter_runner SET last_bar_at=$1 WHERE mode='paper' AND version=$2
         AND (last_bar_at IS NULL OR last_bar_at < $1)`, [barAt, row.version]);
     });
@@ -94,6 +129,28 @@ export class ParameterRunner {
     let outcome = row.state === 'observe' ? 'observed' : 'held';
     let signal = null;
     const detail = { ...decision.detail, ownedQuantity: owned, brokerQuantity: positionQty, values: row.values };
+    let observedFill = null;
+    if (decision.action !== 'HOLD' && row.state === 'observe') {
+      try {
+        const market = await this.broker.latest(row.values.symbol);
+        const price = Number(market.price);
+        const age = this.now() - Date.parse(market.timestamp);
+        if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(age) || age < -5000 || age > 90000) {
+          throw new Error('Latest price is invalid or stale for observation');
+        }
+        const quantity = decision.action === 'BUY' ? Math.floor(row.values.maxNotionalUsd / (price * 1.02)) : owned;
+        if (!Number.isSafeInteger(quantity) || quantity < 1) {
+          decision = { action: 'HOLD', reason: 'Observation budget cannot buy one whole share at the latest price' };
+          outcome = 'held';
+        } else {
+          observedFill = { at: new Date(this.now()).toISOString(), price, quantity };
+          detail.observedFill = observedFill;
+        }
+      } catch (error) {
+        outcome = 'error'; detail.error = error.message;
+        this.logger.error({ event: 'parameter_runner_observation_error', message: error.message });
+      }
+    }
     if (decision.action !== 'HOLD' && row.state === 'paper') {
       try {
         if (decision.action === 'BUY' && !this.config.paperStrategyEnabled) {
@@ -125,7 +182,7 @@ export class ParameterRunner {
         this.logger.error({ event: 'parameter_runner_error', message: error.message });
       }
     }
-    await this.record({ row, kind, barAt, decision, outcome, signal, detail });
+    await this.record({ row, kind, barAt, decision, outcome, signal, detail, observedFill });
     return { action: decision.action, reason: decision.reason, outcome };
   }
   async tick() {
@@ -135,11 +192,15 @@ export class ParameterRunner {
     const timestamp = this.now();
     const local = marketTime(timestamp);
     if (local.minute < 570 || local.minute >= 960) return;
-    if (!(await this.broker.clock()).open) return;
-    const positions = await this.broker.positions();
-    const positionQty = Number(positions.find(p => p.symbol === row.values.symbol)?.qty ?? 0);
-    const owned = await this.ownedQuantity(row.values.symbol);
-    const conflict = positionQty !== owned;
+    const clock = await this.broker.clock();
+    if (!clock.open) return;
+    const closeMinute = clockSessionClose(clock, local.day, marketTime);
+    const exitMinute = sessionExitMinute(row.values, closeMinute);
+    const shadow = row.state === 'observe' ? await this.observationPosition(row.version) : null;
+    const owned = row.state === 'observe' ? Number(shadow?.quantity ?? 0) : await this.ownedQuantity(row.values.symbol);
+    const positions = row.state === 'paper' ? await this.broker.positions() : [];
+    const positionQty = row.state === 'observe' ? owned : Number(positions.find(p => p.symbol === row.values.symbol)?.qty ?? 0);
+    const conflict = row.state === 'paper' && positionQty !== owned;
     if (owned > 0 && row.last_bar_at && marketTime(row.last_bar_at).day !== local.day) {
       const deadlineAt = new Date(Date.parse(tradingDayStart(new Date(timestamp))) + 570 * 60000).toISOString();
       const existing = await this.store.query(`SELECT outcome,signal_id FROM parameter_runner_evaluations WHERE mode='paper' AND version=$1 AND kind='deadline' AND bar_at=$2`, [row.version, deadlineAt]);
@@ -149,7 +210,6 @@ export class ParameterRunner {
         return this.execute({ row, kind: 'deadline', barAt: deadlineAt, decision, owned, positionQty });
       }
     }
-    const exitMinute = Number(row.values.forceExit.slice(0, 2)) * 60 + Number(row.values.forceExit.slice(3));
     if (local.minute >= exitMinute && owned > 0) {
       const deadlineAt = new Date(Date.parse(tradingDayStart(new Date(timestamp))) + exitMinute * 60000).toISOString();
       const existing = await this.store.query(`SELECT outcome,signal_id FROM parameter_runner_evaluations WHERE mode='paper' AND version=$1 AND kind='deadline' AND bar_at=$2`, [row.version, deadlineAt]);
@@ -167,6 +227,9 @@ export class ParameterRunner {
     if (timestamp - Date.parse(last.timestamp) > 90000) decision = { action: 'HOLD', reason: 'Completed candle is stale; skipped' };
     else if (conflict) decision = { action: 'HOLD', reason: 'Runner-owned quantity differs from broker position; review before trading' };
     else decision = evaluateRunner(bars, row.values, owned);
+    if (decision.action === 'BUY' && marketTime(last.timestamp).minute >= exitMinute) {
+      decision = { action: 'HOLD', reason: 'Entry is too close to the session exit' };
+    }
     return this.execute({ row, kind: 'bar', barAt: last.timestamp, decision, owned, positionQty });
   }
 }

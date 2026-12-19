@@ -1,5 +1,6 @@
 import Decimal from 'decimal.js';
 import { completedFiveMinuteBars, evaluateRunner, marketTime, validateRunnerValues } from './parameter-rules.js';
+import { regularRunnerBars, sessionExitMinute } from './runner-session.js';
 
 const D = value => new Decimal(value);
 const round = value => D(value).toDecimalPlaces(2).toNumber();
@@ -20,14 +21,13 @@ export function validateMinuteBars(bars) {
   return bars;
 }
 
-export function simulateRunnerReplay(minuteBars, inputValues, model) {
+export function simulateRunnerReplay(minuteBars, inputValues, model, calendar = null) {
   const values = validateRunnerValues(inputValues);
   validateMinuteBars(minuteBars);
   const slip = D(model.slippageBps).div(10000), fee = D(model.feePerOrder);
-  const regular = minuteBars.filter(bar => {
-    const minute = marketTime(bar.timestamp).minute;
-    return minute >= 570 && minute < 960;
-  });
+  const schedules = calendar ? new Map(calendar.map(session => [session.date, {
+    open: minuteOf(session.open), close: minuteOf(session.close) }])) : null;
+  const regular = regularRunnerBars(minuteBars, calendar);
   const candles = completedFiveMinuteBars(regular, Infinity);
   if (!candles.length) throw new Error('No complete five-minute candles were found in regular sessions');
   const byMinute = new Map(regular.map(bar => [Date.parse(bar.timestamp), bar]));
@@ -56,6 +56,7 @@ export function simulateRunnerReplay(minuteBars, inputValues, model) {
     shares = 0; entry = null;
   };
   for (const [day, dayBars] of byDay) {
+    const exitMinute = sessionExitMinute(values, schedules?.get(day)?.close ?? 960);
     if (shares) {
       const recovery = dayBars.find(bar => marketTime(bar.timestamp).minute >= 571);
       if (recovery) close(recovery, 'Overnight recovery after missed exit');
@@ -64,12 +65,8 @@ export function simulateRunnerReplay(minuteBars, inputValues, model) {
     for (const candle of candlesByDay.get(day) ?? []) {
       seen.push(candle);
       const candleMinute = marketTime(candle.timestamp).minute;
-      if (shares && candleMinute > minuteOf(values.forceExit)) {
-        const exit = dayBars.find(bar => marketTime(bar.timestamp).minute >= minuteOf(values.forceExit) + 1);
-        if (exit) close(exit, 'Forced intraday exit');
-      }
       curve.push({ timestamp: candle.timestamp, equity: round(cash.plus(D(candle.close).mul(shares))) });
-      if (candleMinute > minuteOf(values.forceExit)) continue;
+      if (candleMinute >= exitMinute) continue;
       const decision = evaluateRunner(seen, values, shares);
       if (decision.action === 'HOLD') continue;
       signals++;
@@ -87,7 +84,7 @@ export function simulateRunnerReplay(minuteBars, inputValues, model) {
       } else if (shares) close(fill, decision.reason);
     }
     if (shares) {
-      const exit = dayBars.find(bar => marketTime(bar.timestamp).minute >= minuteOf(values.forceExit) + 1);
+      const exit = dayBars.find(bar => marketTime(bar.timestamp).minute >= exitMinute + 1);
       if (exit) close(exit, 'Forced intraday exit');
       else overnightCarries++;
     }

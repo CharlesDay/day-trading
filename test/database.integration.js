@@ -5,6 +5,7 @@ import pg from 'pg';
 import { migrate } from '../src/db/migrate.js';
 import { Store } from '../src/db/store.js';
 import { Engine } from '../src/engine/index.js';
+import { ParameterRunner } from '../src/strategy/parameter-runner.js';
 import { MockBroker, config, signal } from './helpers.js';
 const databaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseUrl) throw new Error('Set TEST_DATABASE_URL to a local database whose name ends in _test');
@@ -28,6 +29,25 @@ test('PostgreSQL migrations, executor exclusion, audit persistence and restart r
     assert.equal((await client.query('SELECT active_mode FROM environment_selection WHERE id=1')).rows[0].active_mode, 'paper');
   });
   store = new Store(client, 'paper'); await store.acquire();
+  await t.test('observation ledger persists a virtual round trip exactly once', async () => {
+    const runner = new ParameterRunner({ store, broker: {}, engine: {}, config: {},
+      acceptance: { current: async () => ({ verified: false }) } });
+    const row = { version: 2, values: { symbol: 'SPY' } };
+    const entry = { row, kind: 'deadline', barAt: '2026-12-18T15:00:00Z',
+      decision: { action: 'BUY', reason: 'test' }, outcome: 'observed',
+      observedFill: { at: '2026-12-18T15:00:02Z', price: 100, quantity: 2 } };
+    await runner.record(entry); await runner.record(entry);
+    assert.equal(Number((await runner.observationPosition(2)).quantity), 2);
+    await runner.record({ row, kind: 'deadline', barAt: '2026-12-18T15:05:00Z',
+      decision: { action: 'CLOSE_POSITION', reason: 'test' }, outcome: 'observed',
+      observedFill: { at: '2026-12-18T15:05:02Z', price: 103, quantity: 2 } });
+    const status = await runner.observationStatus(2);
+    assert.equal(status.completed, 1);
+    assert.equal(status.wins, 1);
+    assert.equal(status.realizedPnl, 6);
+    assert.equal(status.open, null);
+    assert.equal(status.trades.length, 1);
+  });
   await t.test('paper settings persist separately from runtime controls', async () => {
     await store.setState({ settings: { MAX_ORDER_VALUE: '250', SYMBOLS: 'QQQ,SPY' }, settingsPending: true, enabled: false });
     const saved = await store.state();

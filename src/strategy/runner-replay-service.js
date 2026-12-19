@@ -1,9 +1,8 @@
 import { createHash } from 'node:crypto';
-import { runnerDescriptor } from './parameter-runner.js';
 import { simulateRunnerReplay, validateMinuteBars } from './runner-replay.js';
 import { analyzeRunnerMinuteCoverage } from './runner-data-quality.js';
 
-export const runnerReplayDescriptor = Object.freeze({ id: 'parameter-sma-intraday-replay', version: runnerDescriptor.version,
+export const runnerReplayDescriptor = Object.freeze({ id: 'parameter-sma-intraday-replay', version: '1.1.0',
   purpose: 'Historical research using the paper runner signal rules; never submits orders' });
 function defaults(now = Date.now()) {
   const to = new Date(now - 86400000).toISOString().slice(0, 10);
@@ -52,7 +51,7 @@ export async function loadRunnerMinuteDataset(broker, { symbol, from, to, feed }
   const quality = analyzeRunnerMinuteCoverage(bars, calendar);
   const calendarSha256 = createHash('sha256').update(JSON.stringify(calendar.map(day =>
     ({ date: day.date, open: day.open, close: day.close })).sort((a, b) => a.date.localeCompare(b.date)))).digest('hex');
-  return { bars, dataset: { provider: 'Alpaca', symbol, feed, adjustment: 'raw', timeframe: '1Min',
+  return { bars, calendar, dataset: { provider: 'Alpaca', symbol, feed, adjustment: 'raw', timeframe: '1Min',
     requestedFrom: from, requestedTo: to, first: bars[0].timestamp, last: bars.at(-1).timestamp,
     bars: bars.length, sha256, calendarSha256, quality } };
 }
@@ -63,11 +62,11 @@ export function createRunnerReplayService({ broker, feed, now = () => Date.now()
     note: 'Uses saved runner signal settings and the active historical feed. Research only; no brokerage orders.' }; },
     async run(input, runner) {
       const model = validateReplayValues(input, now());
-      const { bars, dataset } = await loadRunnerMinuteDataset(broker, { symbol: runner.values.symbol,
+      const { bars, calendar, dataset } = await loadRunnerMinuteDataset(broker, { symbol: runner.values.symbol,
         from: model.from, to: model.to, feed });
-      const result = simulateRunnerReplay(bars, runner.values, model);
+      const result = simulateRunnerReplay(bars, runner.values, model, calendar);
       return { parameters: { ...model, runner: runner.values, runnerVersion: runner.version, feed },
         dataset: { ...dataset, sessions: result.summary.sessions, completeCandles: result.summary.completeCandles },
-        result: { ...result, methodology: 'Same completed five-minute crossover and time-window rules as the paper runner. Signals fill at the next minute open after a one-minute delay with adverse slippage and fixed fees. Whole shares and the saved order budget are modeled. Broker risk limits, spread, partial fills, market impact, dividends and corporate actions are not modeled. Research only; no orders are submitted.' } };
+        result: { ...result, methodology: 'Same completed five-minute crossover and time-window rules as the paper runner, including an earlier exit five minutes before an Alpaca calendar early close. Signals fill at the next minute open after a one-minute delay with adverse slippage and fixed fees. Whole shares and the saved order budget are modeled. Broker risk limits, spread, partial fills, market impact, dividends and corporate actions are not modeled. Research only; no orders are submitted.' } };
     } };
 }

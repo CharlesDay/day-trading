@@ -13,14 +13,15 @@ const values = validateRunnerValues({ shortWindow: 2, longWindow: 3, maxNotional
 function setup(state, { owned = 0, held = 0, gate = true, accepted = true } = {}) {
   const signals = []; const records = [];
   const row = { state, version: 2, values, last_bar_at: new Date(start).toISOString() };
-  const broker = { async clock() { return { open: true }; }, async positions() { return held ? [{ symbol: 'SPY', qty: String(held) }] : []; },
+  const broker = { async clock() { return { open: true, nextClose: '2026-12-18T21:00:00Z' }; }, async positions() { return held ? [{ symbol: 'SPY', qty: String(held) }] : []; },
     async latest() { return { symbol: 'SPY', price: '100', timestamp: new Date(start + 20 * 60000).toISOString() }; } };
   const engine = { async process(signal) { signals.push(signal); return { status: 'filled' }; } };
-  const runner = new ParameterRunner({ engine, broker, store: {}, acceptance: { current: async () => ({ verified: accepted }) },
+  const runner = new ParameterRunner({ engine, broker, store: { async query() { return { rows: [] }; } }, acceptance: { current: async () => ({ verified: accepted }) },
     config: { mode: 'paper', symbols: ['SPY'], paperStrategyEnabled: gate },
     now: () => start + 20 * 60000 + 3000 });
   runner.row = async () => row;
   runner.ownedQuantity = async () => owned;
+  runner.observationPosition = async () => owned ? { quantity: owned, entry_price: '100' } : null;
   runner.minuteBars = async () => minuteBars;
   runner.record = async data => { records.push(data); };
   return { runner, broker, row, signals, records };
@@ -100,4 +101,30 @@ test('forced close retries a quote failure before any signal exists', async () =
   assert.equal(signals[0].action, 'CLOSE_POSITION');
   assert.equal(records.length, 2);
   assert.equal(await runner.tick(), undefined);
+});
+
+test('early close advances forced exit and prevents late new entries', async () => {
+  const { runner, broker, row, signals } = setup('paper', { owned: 1, held: 1 });
+  row.last_bar_at = '2026-12-18T17:45:00Z';
+  runner.now = () => Date.parse('2026-12-18T17:55:03Z');
+  broker.clock = async () => ({ open: true, nextClose: '2026-12-18T18:00:00Z' });
+  assert.equal((await runner.tick()).action, 'CLOSE_POSITION');
+  assert.equal(signals[0].action, 'CLOSE_POSITION');
+  const flat = setup('paper');
+  flat.runner.now = () => Date.parse('2026-12-18T17:55:03Z');
+  flat.broker.clock = broker.clock;
+  assert.equal(await flat.runner.tick(), undefined);
+  assert.equal(flat.signals.length, 0);
+});
+
+test('observe mode uses its virtual position even if brokerage inventory differs', async () => {
+  const { runner, broker, records, signals } = setup('observe', { owned: 2, held: 7 });
+  runner.now = () => Date.parse('2026-12-18T20:56:00Z');
+  broker.positions = async () => { throw new Error('Observe mode must not inspect broker inventory'); };
+  broker.latest = async () => ({ symbol: 'SPY', price: '105', timestamp: '2026-12-18T20:56:00Z' });
+  const result = await runner.tick();
+  assert.equal(result.action, 'CLOSE_POSITION');
+  assert.equal(result.outcome, 'observed');
+  assert.equal(records[0].observedFill.quantity, 2);
+  assert.equal(signals.length, 0);
 });
